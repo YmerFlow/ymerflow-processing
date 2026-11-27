@@ -393,7 +393,7 @@ set_inuse_gates(enable_gates: int | str | list[int | str] | dict | None = None, 
 Average each sounding with its along-line neighbours.
 
 ```python
-average_along_line(width_first: int | dict[str, int], width_last: int | dict[str, int] | None = None, method: str = 'hann', min_valid_fraction: float | dict[str, float] = 0.5, decimate_to: float | None = None, line_column: str | None = None, stash: bool = True, alpha: float | dict[str, float] = 0.1, max_weight_factor: float | dict[str, float] = 10.0, independent_fraction: float | dict[str, float] = 0.0)
+average_along_line(width_first: int | dict[str, int], width_last: int | dict[str, int] | None = None, method: str = 'hann', min_valid_fraction: float | dict[str, float] = 0.5, decimate_to: float | None = None, line_column: str | None = None, stash: bool = True, alpha: float | dict[str, float] = 0.1, max_weight_factor: float | dict[str, float] = 10.0, independent_fraction: float | dict[str, float] = 0.0, systematic_fraction: float | dict[str, float] = 0.0)
 ```
 
 | parameter | default | |
@@ -408,6 +408,7 @@ average_along_line(width_first: int | dict[str, int], width_last: int | dict[str
 | `alpha` | `0.1` | ``robust_stack`` only: the fraction trimmed from each end of the sorted values in a window. One value, or a mapping by channel key or moment name. |
 | `max_weight_factor` | `10.0` | ``robust_stack`` only: the cap on any weight, as a multiple of the window's median weight. One value, or a mapping by channel key or moment name. |
 | `independent_fraction` | `0.0` | ``robust_stack`` only, 0 to 1: how independent neighbouring soundings are. The error variance is divided by ``max(1, fraction × n)``. 0 keeps the window's total spread as the error; 1 is the standard error of the mean for fully independent soundings. One value, or a mapping by channel key or moment name. |
+| `systematic_fraction` | `0.0` | Every method: the part of the error that averaging does not reduce, as a fraction of the averaged value. Combined in quadrature with the stack's error after its reduction by the neighbours, ``σ² = σ_stack² + (systematic_fraction × |mean|)²``, at every width. A proportional error assigned before this step is divided with the rest, so the part meant to survive averaging belongs here. 0, the default, leaves the stack's error as it is. One value, or a mapping by channel key or moment name. |
 
 ## housekeeping
 
