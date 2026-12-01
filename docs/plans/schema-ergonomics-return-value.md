@@ -87,12 +87,12 @@ class StepReturn:
             value, report = value
         self.dataset_out = value          # what the next step receives (None if N→1)
         self.report = report              # this step's report
-        self.outputs = outputs or {}      # {name: Writable} side artifacts to persist
+        self.outputs = outputs or {}      # {name: Dataset} side datasets to persist
 ```
 
 Three constructor forms, one call site:
 
-- `StepReturn(dataset_out, report, outputs={...})` — a new step.
+- `StepReturn(dataset_out, report, outputs={name: dataset})` — a new step.
 - `StepReturn((dataset_out, report))` — a legacy 2-tuple, unpacked.
 - `StepReturn(existing)` — already a `StepReturn`, returned as-is (`__new__`
   short-circuits; the `value is self` guard stops `__init__` re-running on it).
@@ -126,7 +126,7 @@ No `sink`, no `SINK`, no `takes_sink`, nothing conditional — and the
 "snapshot before the edit mutates the mask" subtlety becomes two distinct return
 objects instead of a call-ordering rule around a callback.
 
-**The runner coerces, writes per step, drops the reference:**
+**The runner coerces, persists each output through the driver, drops the reference:**
 
 ```python
 for name, params in self.pipeline.steps:
@@ -136,67 +136,75 @@ for name, params in self.pipeline.steps:
     result.report.params = params
     report.steps.append(result.report)
     for out_name, out in result.outputs.items():
-        out.write(self.fs, f"{self.base}/{out_name}")      # the Writable serialises itself
-        report.outputs[out_name] = f"{self.base}/{out_name}"
+        if self.write_output is not None:                  # a library caller supplies none
+            report.outputs[out_name] = self.write_output(out_name, out)
     dataset.record_step(name, params)
 ```
 
 Persisting per step (not accumulating to the end) keeps the memory behaviour the
 sink has today — a gigabyte snapshot is written and released as its step
-returns, never N held at once.
+returns, never N held at once. `write_output` is the runner's one persistence
+effect, supplied by the driver; the step itself stays pure and never writes.
 
-**Persistence seam — the dataset writes itself to a destination.** Not a
-`Writer` that knows dataset types (that leaks the dataset's serialisation into
-the driver), and not a single-file `Dataset.write(f)` (a platform dataset is a
-multi-file bundle). The runner holds only a destination `(fs, base)` and hands
-each output a prefix:
+**Datasets are written exactly as they are today — no library-owned bundle
+layout.** The structural change is *how a step surfaces a dataset to be written*
+(a returned `outputs` entry, not a callback it invokes mid-run), **not** *how
+datasets are serialised*. There is no `Dataset.write(fs, prefix)` and nothing is
+moved out of `write_dataset`. Each driver keeps its existing writer, now called
+by the runner through `write_output(name, dataset) -> url` once per output, as
+the step returns:
 
-```python
-class Dataset:
-    def write(self, fs: fsspec.AbstractFileSystem, prefix: str) -> None:
-        """Write all my files (xyz, gex, msgpack, info.json, apply_idx line-split)
-        under `prefix` on `fs`."""
-```
+- CLI → `Dataset.survey.dump(...)`, writing `<identity>.<name>.xyz` with its
+  `.gex`/`.msgpack` companions — exactly what `_save_point_sink` does today,
+  minus being handed to the step.
+- platform → `write_dataset` / `DatasetWriter`, the full multi-file bundle
+  (msgpack, geojson, xyz, gex, stats, VTK/GLB, per-line parts, info.json) plus a
+  generated `dataset_id` and the composed output URL — exactly what the
+  platform `_save_point_sink` does today.
 
-`Dataset.write` owns the bundle layout — which is a cleanup, since that layout is
-the dataset's own format and currently lives smeared across `write_dataset` in
-the platform wrapper. Drivers differ only in `(fs, base)`: CLI →
-`LocalFileSystem`, `./{identity}.{name}`; platform → project-bucket fs under the
-process/version path, from which it composes the output URL.
+The platform bundle is a *storage convention* (dataset_id, info.json, parts,
+stats, slugified part names) layered over libaarhusxyz's own formats, not the
+dataset's own format, and it depends on `aem_processes` (`stats`, `slugify`,
+geojson/VTK). It therefore stays in the platform wrapper — moving it into the
+library would be a layering violation, and unifying the platform onto a
+library-native writer would drop the geojson/stats/parts the frontend reads. The
+only cross-driver contract is the `write_output(name, dataset) -> url` callable
+the driver hands the runner.
 
-**Two layers of report, one `Writable` seam.** `StepReturn.report` is the
-*per-step* report, appended to `report.steps` in the loop above. The *run-level*
-`RunReport` is the aggregate of those — not complete until the last step (so no
-single step can emit it), and read by the orchestration (rollup → exit code,
-`_summarize` → log, info.json). `RunReport` also implements `write(fs, prefix)`,
-so define one `Writable` protocol (`Dataset` and `RunReport` both satisfy it;
-`StepReturn.outputs` values are any `Writable`) and the driver persists
-everything through one call. The run-level report stays the runner's distinct
-named return — `(final_dataset, report)`, both `Writable` — not an anonymous
-entry in any step's `outputs` bag.
+**Two layers of report.** `StepReturn.report` is the *per-step* report, appended
+to `report.steps` in the loop above. The *run-level* `RunReport` is the aggregate
+of those — not complete until the last step (so no single step can emit it), and
+read by the orchestration (rollup → exit code, `_summarize` → log, info.json).
+The run-level report stays the runner's distinct named return —
+`(final_dataset, report)` — and is written the way it already is (the CLI's
+`_write_report`, the platform's `report.json` `extra_file`), not through any new
+seam. `RunReport` gains one field, `outputs: dict[str, str]`, the `{name: url}`
+the runner fills from `write_output` above, so the save-point URLs the driver
+needs to assemble the process `outputs` are recorded on the report rather than
+threaded back through a mutable dict the driver passes in (as the platform's
+`_save_point_sink` does today).
 
-**Also retires the `dataset` pop-by-name.** `steps_schema` dropping `"dataset"`
-by string match is the same anti-pattern as the sink. The first positional is
-always injected, never a form field, so tag its *type* once with the same `hide`
-mechanism and let the declaration drive it:
-
-```python
-Injected = typing.Annotated[T, {"json_schema": {"hide": True}}]   # "wiring, not a form field"
-def select_lines(dataset: Injected[Dataset], criterion: str, ...): ...
-```
-
-`remove_hidden` drops it; `steps_schema` stops popping by name. (The sibling
-annotations plan already lands this `Injected` tag; if it is in place, skip step
-5 below.)
+**The `Injected` first-positional tag is already landed.** The sibling
+annotations plan (now in `docs/plans/done/`) already added
+`Injected = typing.Annotated[T, {"json_schema": {"hide": True}}]` to
+`pipeline.py`, tagged every registered step's first positional with it, and
+removed the `steps_schema` `dataset` pop. So there is no first-positional work
+left in this plan — it inherits that already-generated form. `Injected` stays;
+only `sink` / `SINK` / `takes_sink` / `RunnerSupplied` are removed here.
 
 ---
 
 ## Verdict and sequencing
 
-- **Solution (structural):** `StepReturn` + `Dataset.write(fs, prefix)`, removing
-  `sink` / `SINK` / `takes_sink` entirely and making the step pure.
-  Backward-compatible via the coercing `StepReturn` constructor, so steps migrate
-  incrementally; the save point and the drivers (CLI + platform) change first.
+- **Solution (structural):** `StepReturn` carrying `dataset_out` / `report` /
+  `outputs`, removing `sink` / `SINK` / `takes_sink` / `RunnerSupplied` entirely
+  and making the step pure. Datasets are still written by the existing driver
+  writers (`DatasetWriter` / `write_dataset` on the platform, `survey.dump` in the
+  CLI); the runner calls them per output through a driver-supplied
+  `write_output(name, dataset) -> url`. No library-owned bundle layout and no
+  `Dataset.write`. Backward-compatible via the coercing `StepReturn` constructor,
+  so steps migrate incrementally; the save point and the drivers (CLI + platform)
+  change first.
 
 Both open decisions from the original analysis are resolved:
 
@@ -212,26 +220,48 @@ Both open decisions from the original analysis are resolved:
 
 ### Implementation order
 
-1. Introduce `StepReturn` (with the coercing constructor) and the `Writable`
-   protocol; no step changes yet — the runner wraps existing returns.
-2. Add `Dataset.write(fs, prefix)` and `RunReport.write(fs, prefix)`, moving the
-   bundle layout out of `write_dataset` in the platform wrapper.
-3. Switch the runner loop to coerce + write-per-step via `(fs, base)`; wire the
-   CLI and platform drivers to supply their respective `(fs, base)`.
-4. Rewrite `save_intermediate_and_apply_diff` to return `StepReturn(edited,
-   report, outputs={name: snapshot})`; delete `sink` / `SINK` / `takes_sink`,
-   the `pipeline.py:691` injection, and `_validate_save_points`'s sink raise.
-5. (If not already landed by the annotations plan) apply the `Injected` tag to
-   first positionals and remove the `steps_schema` `dataset` pop.
+1. Introduce `StepReturn` (with the coercing constructor); add
+   `RunReport.outputs: dict[str, str]`. No step changes yet — the runner wraps
+   existing returns.
+2. Switch the runner loop to coerce every return through `StepReturn` and persist
+   each `outputs` entry per step through a driver-supplied
+   `write_output(name, dataset) -> url`, recording the URL on `RunReport.outputs`.
+   Replace the `ProcessingRunner`'s `sink` constructor argument with
+   `write_output`; delete `SINK`, `takes_sink`, the step-sink injection at
+   `pipeline.py:705`, and `_validate_save_points`'s sink raise (the save-point
+   *name* checks stay). Drop `RunnerSupplied`, and the `SINK` filter in
+   `reference.py::_listed` (the leading-arg `[1:]` slice already drops `dataset`).
+3. Rewrite `save_intermediate_and_apply_diff` to return `StepReturn(edited,
+   report, outputs={name: snapshot})` and drop its `sink` parameter.
+4. Wire the drivers to supply `write_output` and read `RunReport.outputs`:
+   - CLI (`cli.py`): turn `_save_point_sink` into a `write_output` that returns
+     the written path/URL instead of being handed to the step; the runner calls
+     it. The final output dataset and report are written as today.
+   - platform (`aem-processes/.../yf_processing_process.py`): turn
+     `_save_point_sink` into a `write_output` returning the composed dataset URL;
+     pass it to the runner; build the process `outputs` from `RunReport.outputs`
+     plus the final `processed_data` written as today. Remove the
+     `"sink" in signature(runner_cls)` branch.
+
+The `Injected` first-positional tag and the `steps_schema` `dataset`-pop removal
+are **already landed** by the sibling annotations plan (now in `done/`), so there
+is no first-positional step here.
 
 ## Acceptance criteria
 
-- `sink`, `SINK`, `takes_sink`, and the runner's sink-injection branch no longer
-  exist in the codebase; `save_intermediate_and_apply_diff` has no `sink`
+- `sink`, `SINK`, `takes_sink`, `RunnerSupplied`, and the runner's
+  sink-injection branch no longer exist in the codebase; the `reference.py`
+  `SINK` filter is gone; `save_intermediate_and_apply_diff` has no `sink`
   parameter and does not appear in any form.
 - Existing steps returning a bare dataset or `(dataset, report)` run unchanged
   through the coercing `StepReturn` constructor.
 - The save point writes its snapshot per step (memory behaviour matches today —
   never N snapshots held at once), verified on a multi-save-point pipeline.
-- Both CLI and platform drivers persist datasets, the run-level report, and side
-  `outputs` through the single `Writable.write(fs, prefix)` seam.
+- Datasets are still written by the existing driver writers — `survey.dump` in
+  the CLI, `write_dataset` / `DatasetWriter` on the platform (full bundle:
+  msgpack, geojson, xyz, gex, stats, VTK/GLB, per-line parts, info.json). No
+  `Dataset.write` is added and nothing is moved out of `write_dataset`.
+- The runner persists each returned `outputs` entry through a driver-supplied
+  `write_output(name, dataset) -> url` and records the URL on
+  `RunReport.outputs`; both drivers build their process/run outputs from it. The
+  run-level report is written the way it already is.
