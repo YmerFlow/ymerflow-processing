@@ -181,28 +181,74 @@ both a swaggerspect regression and a stale-build drift before the form does.
 ### S2 — Make scalar-or-mapping fields legible (issue 2, the main one)
 
 The "Option 1/2" comes from swaggerspect emitting an untitled `anyOf` for
-`float | dict[str, float]`. Within the constraints, the layer-B routes are:
+`float | dict[str, float]`.
 
-- **Title the branches from the declaration.** This library *already* titles
-  fields via annotation json_schema (`save_point.py`:
-  `Annotated[str, {"json_schema": {"title": "Save point name"}}]`). The open
-  question is whether an annotation can title the *branches* of a
-  swaggerspect-generated `anyOf` (swaggerspect merges a field's json_schema onto
-  the field, not into each generated member) — needs a short spike before
-  committing. If it can't, titling is only reachable by hand-authoring the
-  anyOf in the annotation (borderline vs "no hardcoded schema") or in
-  swaggerspect (last resort).
-- **Change the type so there is no `anyOf`.** Represent per-channel as a single
-  always-a-mapping type with a documented "all channels" key, so the form is one
-  mapping widget and the union disappears. Pure layer B, no `anyOf`, but it
-  changes the call/YAML convention (`0.5` → `{"*": 0.5}`) — a real ergonomic
-  trade the user should weigh.
-- **Frontend-only:** a custom widget keyed off the union shape that renders a
-  scalar with an "override per channel" toggle. Doesn't touch the schema at all;
-  most work, best UX.
+**Decision (settled): split the union into two single-type fields.** A
+scalar-or-mapping parameter `foo: float | dict[str, float]` becomes:
 
-Needs a decision on direction before design; the branch-titling spike is the
-cheapest thing to resolve it. **This is the one open decision gating the plan.**
+```python
+foo: dict[str, float] = {}          # per-channel overrides
+foo_default: float | None = None    # the value every channel gets unless overridden
+```
+
+Effective value for channel `c` is `foo.get(c, foo_default)`, resolved by a
+shared helper (alongside `resolve_per_channel`). Both fields are a single type,
+so swaggerspect emits **no `anyOf`** — the common case is a plain number field
+and per-channel is a separate, optional mapping widget. Verified against
+installed swaggerspect: `float | None` collapses to a plain `number` (NoneType
+dropped) and `dict[str, float]` to a plain `object`; zero `anyOf` in the pair.
+
+**Clean break, no compatibility shim.** Existing pipeline documents that put a
+scalar directly on `foo` (`foo: 0.5`) are not migrated; the convention changes
+and such documents are hand-edited. Decided deliberately — this is pre-release
+enough to change the convention rather than carry a scalar-or-dict shim that
+would just reintroduce the union.
+
+**Fallback for a residual genuine union — titled branches (Route 1b).** If a
+parameter is a true union that cannot be split or collapsed, swaggerspect *can*
+title each branch — but only by annotating each branch member; a field-level
+title lands on the `anyOf` node, not its branches (verified empirically). The
+existing dict-based title convention
+(`Annotated[str, {"json_schema": {...}}]`) is enough — **no hashable carrier is
+needed** on the runtime this ships on.
+
+An earlier draft of this plan claimed a `dict` metadata inside a `|` union
+raises `TypeError: unhashable type: 'dict'` at union *construction*, and so
+proposed a hashable metadata carrier (a `frozendict`, or a small object exposing
+`.json_schema`). **That claim is wrong for this project's runtime.** Measured in
+throwaway containers against the installed swaggerspect:
+
+| Python | `Annotated[str, {"json_schema": …}] \| X` construction | swaggerspect titles the branch |
+|---|---|---|
+| 3.10 | **raises** `TypeError: unhashable type: 'dict'` (union dedup hashes its members) | — |
+| 3.11 / 3.12 / 3.13 / 3.15 | OK (dedup is by equality, not hashing) | **yes** |
+
+swaggerspect never hashes annotations itself, and the only operation that raises
+on 3.11+ is an explicit `hash()` / `set()` of the alias, which nothing in this
+path does. The runtime is already `python:3.11-slim` (3.11.2); the only Python
+where plain-dict titling breaks is **3.10**, which the processing lib still
+*declares* via `python_requires=">=3.10"`.
+
+**Required change (makes plain-dict titling unconditionally safe):** bump
+`setup.py` `python_requires` from `>=3.10` to `>=3.11`. The main repo already
+requires 3.11 and the runtime image is 3.11-slim, so this costs nothing and lets
+Route 1b reuse the existing dict title convention directly — no carrier, no
+dependency, no swaggerspect change.
+
+**Dead end, recorded so it is not revisited:** do **not** reach for a
+`frozendict` carrier. The PyPI `frozendict` adds a dependency, and the Python
+3.15 *builtin* `frozendict` (PEP 814) is **not** a `dict` subclass, so
+swaggerspect takes its attribute path (`hasattr(fd, "json_schema")` is False —
+`json_schema` is a key, not an attribute) and **silently drops the title**
+(measured: `TITLED=NO` on 3.15.0rc3). frozendict is the one carrier that would
+break on a future Python upgrade. If a carrier were ever genuinely needed (it is
+not, on 3.11+), the right shape is a plain object exposing `.json_schema` as an
+attribute — which swaggerspect already ships as `test.JsonSchema` — not a
+frozendict.
+
+Expected to apply to very few — possibly zero — parameters once S3 collapses the
+data-input and gate unions, so in practice Route 1b may never be exercised at
+all.
 
 ### S3 — Collapse form-unfillable union branches (issue 3)
 
@@ -211,19 +257,98 @@ the generated schema:
 
 - The data-input unions exist so a step can take either a path/URL **or** an
   already-loaded object when called from Python. The form only ever needs the
-  string. Options in layer B: narrow the annotation swaggerspect sees to just
-  the representable type (e.g. keep the broad runtime type but expose a
-  form-facing `Annotated[..., JsonSchema({"type": "string", ...})]`), or split
-  the "accepts a loaded object" affordance off the public parameter. Either way
-  the step keeps working for Python callers while the form shows one string
-  field.
-- For the 4-way `int | str | list | dict` gate selectors, decide per parameter
-  whether all four are really wanted in the form or whether one representable
-  type (plus a Literal/widget) suffices — pairs with S5.
+  string. **Decision (settled): use the same mechanism as the S3a gate
+  selectors** — the static annotation swaggerspect sees becomes plain `str`,
+  while the broad runtime types (`XYZ`, `Dataset`, `DatasetReader`, …) keep
+  working but are handled *inside the step body*, not in the annotation. No
+  form-facing `Annotated[..., JsonSchema(...)]` override: the object branch is
+  simply hidden from swaggerspect by not being in the declared type. The step
+  keeps working for Python callers while the form shows one string field, and the
+  approach is identical across S3 and S3a.
+- The three 4-way gate selectors (`inflate_uncertainty.gates`,
+  `set_inuse_gates.enable_gates` / `disable_gates`, all typed
+  `int | str | list[int | str] | dict | None`) collapse to a **single `str`
+  field carrying a small gate-nomination DSL** — see S3a below.
 
 `has_json_form` (the predicate that already distinguishes these opaque objects)
 stays useful as the *test* for "is this branch form-fillable", even though the
 fix now lives in the declaration rather than in a schema-pruning pass.
+
+#### S3a — Gate nomination as a single string DSL
+
+The three gate selectors fuse two orthogonal axes into one accreted union —
+*which gates* (`int` single / `str` range / `list` of those) and *per-channel
+scope* (`dict` vs. broadcast). There is no documented design behind the four
+types: `building_plans/01_filter_inventory.md` only justifies supporting a
+set/range over one gate (via R1); it never weighs a string DSL vs. a typed
+structure vs. the mixed union. So collapsing them is giving an accreted type the
+single normal form it never got — not overturning a decision.
+
+**Declared type becomes `str`; the other types stay supported at runtime.** The
+annotation swaggerspect sees is just `str` (default `= None`), so the form is one
+plain text field — no `anyOf`. `int`, `list[int | str]` and `dict` are *not*
+removed: they keep working for Python callers and existing tests, they are simply
+no longer in the static annotation. This is the deliberate "hide the types from
+swaggerspect without dropping their support" move, not a form-facing `Annotated`
+override.
+
+**The DSL.** A single string, parsed to a set of `(channel, gate)` pairs; union
+is the only operation.
+
+```
+nomination := value ("," value)*          # zero or more; whitespace allowed anywhere
+value      := [ channel ":" ] gatespec
+gatespec   := N  |  N "-" N               # single index, or inclusive range; 0-based
+channel    := channel key or name (LM, HM, ch1, …)
+```
+
+**Gate indices are 0-based** — positions in the delivered data, exactly as
+`parse_gates` already defines them ("0-based, not the vendor's own gate
+numbers"). The DSL does **no** re-basing; `0` is the first gate. (Decision
+settled; the examples below were rewritten from an earlier 1-based-looking
+draft.)
+
+| Form | Example | Meaning |
+|---|---|---|
+| bare value | `0` | gate 0 (the first), every channel |
+| bare range | `0-4` | gates 0–4 inclusive (the first five), every channel |
+| channel value | `ch1: 4` | gate 4 (the fifth), ch1 only |
+| channel range | `ch1: 0-4` | gates 0–4 inclusive, ch1 only |
+| list | `0, 1, ch1: 4` | union of the above |
+| `""` or unset / `None` | (default) | **same as today's `None`**: `inflate` = all gates; `set_inuse` = no nomination that direction |
+
+Semantics:
+
+- A bare `gatespec` expands to pairs for *every* channel; a `channel:`-prefixed
+  one to that channel only. The whole string is the **union** of all pairs —
+  overlaps (range∩range, value∩range, bare∩prefixed) simply dedup, exactly the
+  `sorted(set(...))` `parse_gates` already does, lifted to `(channel, gate)`
+  pairs. No override, no ordering, no NOT operator. `"0, 1, ch1: 4"` over
+  `{ch1, ch2}` = `{ch1: 0,1,4; ch2: 0,1}`.
+- `""` is **identical to `None`** — the empty string and the unset default mean
+  the same thing (the current sentinel), not a distinct "nominate nothing".
+- A named channel absent from the data stays an error, as today.
+
+**Parsing reuses the existing machinery, inventing nothing (settled).** Each
+comma-separated value is split on its **first `:`**; a value with no `:` is a
+bare gatespec. The gatespec `N` / `N-N` is parsed unchanged by the retained range
+logic — in practice the per-channel nomination is still handed to `parse_gates`,
+which already reads `"0-4"` inclusive, rejects reversed ranges, and width-checks
+against the channel. The `channel` token (left of the `:`, whitespace-stripped)
+is resolved by the existing `Dataset.channel(str(...))`, which already accepts
+**either key (`ch1`) or name (`LM`)** — so key/name/case handling is inherited
+for free and stays identical to the `dict`-mapping path. The parser's only new
+job is the split into pairs; range expansion, channel resolution, and
+width-checking are all existing code.
+
+**Integration.** The DSL parser produces the same `{channel_key: nomination}`
+structure `resolve_per_channel` yields today, so `parse_gates` (per channel,
+width-checked) is unchanged downstream. Because a channel-prefixed string must
+*not* be broadcast to all channels, the DSL parse runs at the
+`resolve_per_channel` layer, which dispatches on input type: DSL string → parse;
+`dict` → as today; `int` / `list` → broadcast as today; `None` / `""` → sentinel.
+`inflate_uncertainty.fraction` (`float | dict`) is a plain scalar-or-mapping and
+takes the S2 split, not the DSL — the DSL is gate-index-specific.
 
 ### S4 — Keep the runner-supplied `sink` (and injected first positional) out of the form
 
@@ -322,18 +447,35 @@ Largely falls out of S2/S3 (fewer `anyOf`). Keep the `CustomForm.jsx`
 2. **S4** (hide annotations) — one annotation for `sink`; then the `Injected`
    tag on first positionals, retiring the `steps_schema` `dataset` pop. Pure
    annotation, independently shippable.
-3. **S3** (collapse data-input unions) — layer B via form-facing annotations;
-   removes several "Option N"s outright.
-4. **S2** (scalar-or-mapping) — the big one; blocked on a direction decision
-   (branch-titling spike vs. single-mapping type vs. frontend widget).
+3. **S3** (collapse data-input unions + gate DSL) — removes several "Option N"s
+   outright. Note S3a adds a gate-nomination **DSL parser**, so S3 is no longer
+   pure-annotation like S4/S5: it changes runtime parsing while keeping the
+   `int` / `list` / `dict` inputs working.
+4. **S2** (scalar-or-mapping) — the big one, now **settled**: split into `foo`
+   (dict) + `foo_default` (scalar), clean break (see S2). Needs a shared resolve
+   helper and touches each split step's body. Also bump `setup.py`
+   `python_requires` to `>=3.11` here (see Route 1b) — a one-line change that
+   makes the dict title convention safe in unions and removes any need for a
+   hashable carrier.
 5. Re-evaluate the three `CustomForm.jsx` hacks (**S6**) once 2–4 land.
 
-**Open decision to resolve first: the S2 direction.** Everything else (S5, S4,
-S3) is actionable in layer B today.
+All design decisions are settled; nothing is blocked. S3/S2 carry runtime work
+(the DSL parser and the split resolve helper) beyond the pure-annotation changes
+of S4/S5.
 
 ## Acceptance criteria (generated-schema validation check)
 
-Run against the schema `YFProcessTEM.schema()` / `YFQCTEM.schema()` produce:
+**This is an implementation-time gate, not a committed test.** It is run by
+Claude while implementing — a throwaway script in a subagent to check its own
+work — and is not added to a pytest suite or CI. Do not build a test harness
+for it.
+
+**The schema must be generated normally, through swaggerspect.** Call the real
+`YFProcessTEM.schema()` / `YFQCTEM.schema()` path (which goes through
+`steps_schema()` → swaggerspect) to produce the schema, then assert on the
+result. Never hand-construct, prune, or post-process the schema to make a check
+pass — the whole point is to verify what the generated schema actually looks
+like. Assert the following against that generated schema:
 
 - Every `str | None` / `list[str] | None` parameter emits a single plain
   `string` / `array` (no null-union regression).
@@ -343,6 +485,15 @@ Run against the schema `YFProcessTEM.schema()` / `YFQCTEM.schema()` produce:
   step's form properties or `propertyOrder`, with the `steps_schema` name-match
   pops removed.
 - The enum parameters of S5 emit `enum` dropdowns.
+- Each S2-split parameter emits two single-type fields (`foo` object +
+  `foo_default` number/…), no `anyOf`.
+- `setup.py` declares `python_requires=">=3.11"` (so the dict title convention is
+  safe in unions; verified that plain-dict branch titling works on 3.11+ and only
+  raises on 3.10).
+- The three gate selectors (`gates`, `enable_gates`, `disable_gates`) emit a
+  single plain `string` field (no `anyOf`), and the DSL round-trips: `"0-4,
+  ch1: 6"` (0-based) and the retained `int` / `list` / `dict` inputs resolve to
+  the same per-channel index sets, with `""` treated identically to `None`.
 
 This catches both a swaggerspect regression and a stale-build drift before the
 form does.
