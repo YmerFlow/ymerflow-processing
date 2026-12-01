@@ -49,8 +49,9 @@ import logging
 
 import numpy as np
 
+from ..dataset import Dataset
 from ..mask import cull, in_use, mark_step
-from ..pipeline import StepReport
+from ..pipeline import Injected, StepReport
 
 log = logging.getLogger(__name__)
 
@@ -91,21 +92,30 @@ def usable(dataset, channel) -> np.ndarray:
     return good
 
 
-def cull_sparse_soundings(dataset, minimum_gates: int | dict[str, int]):
+def cull_sparse_soundings(dataset: Injected[Dataset],
+                          minimum_gates: dict[str, int] = {},
+                          minimum_gates_default: int | None = None):
     """Disable soundings whose usable gate count has fallen below ``minimum``.
+
+    The minimum is per channel, since the moments' gate counts differ. It is
+    split in two: ``minimum_gates`` a mapping of per-channel overrides by
+    channel key or moment name (``{"LM": 5, "HM": 8}``), and
+    ``minimum_gates_default`` the value every channel the mapping does not name
+    takes.
 
     Parameters
     ----------
     dataset : Dataset
         The dataset to cull; its in-use masks are written.
-    minimum_gates : int | dict
-        Fewest usable gates a sounding may have and still be kept, per channel.
-        Inclusive — a sounding with exactly this many is kept, since "at least
-        N gates" is how the requirement is stated. One value for every channel,
-        or a mapping by channel key or moment name (``{"LM": 5, "HM": 8}``)
-        naming every channel, since the moments' gate counts differ. **No
-        default:** how many gates constrain a model depends on how many layers
-        the inversion solves for.
+    minimum_gates : dict
+        Per-channel overrides: fewest usable gates a sounding may have and
+        still be kept. Inclusive — a sounding with exactly this many is kept,
+        since "at least N gates" is how the requirement is stated.
+    minimum_gates_default : int | None
+        The minimum for every channel not named in ``minimum_gates``. **No
+        house default:** how many gates constrain a model depends on how many
+        layers the inversion solves for, so one of the mapping or this must be
+        given.
 
     Returns
     -------
@@ -121,6 +131,7 @@ def cull_sparse_soundings(dataset, minimum_gates: int | dict[str, int]):
         report.notes.append("No channels; nothing to count.")
         return dataset, report
 
+    minimum_gates = dataset.with_default(minimum_gates, minimum_gates_default)
     settings = dataset.settings_per_channel(minimum_gates=minimum_gates)
     for own in settings.values():
         if int(own["minimum_gates"]) < 1:

@@ -51,11 +51,12 @@ resolves its two moments by receiver orientation and dipole moment, so channels
 """
 
 import logging
+import typing
 
-from ..dataset import is_stash, role_key
+from ..dataset import Dataset, is_stash, role_key
 from ..coupling import table
 from ..mask import is_provenance, provenance_key
-from ..pipeline import StepReport
+from ..pipeline import Injected, StepReport
 
 log = logging.getLogger(__name__)
 
@@ -116,7 +117,9 @@ def unclaimed_arrays(dataset) -> dict[str, tuple]:
             and not table.is_table(key)}
 
 
-def select_moments(dataset, criterion: str, keep: list[str], drop_system_blocks: bool = True,
+def select_moments(dataset: Injected[Dataset],
+                    criterion: typing.Literal["component", "moment"],
+                    keep: list[str], drop_system_blocks: bool = True,
                     drop_unclaimed: bool = False):
     """Keep only the channels whose ``criterion`` value is in ``keep``.
 

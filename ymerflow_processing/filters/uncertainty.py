@@ -47,10 +47,10 @@ import logging
 import numpy as np
 import pandas as pd
 
-from ..dataset import STASH_PREFIX, role_key, stash_key
+from ..dataset import STASH_PREFIX, Dataset, role_key, stash_key
 from ..distribution import summarize
 from .noise import gate_factor, recorded, scalefactor
-from ..pipeline import StepReport
+from ..pipeline import Injected, StepReport
 
 log = logging.getLogger(__name__)
 
@@ -80,7 +80,7 @@ def declared_fraction(dataset, channel) -> float | None:
     return None if value is None else float(value)
 
 
-def assign_uncertainty(dataset, relative_fraction: float | None = None,
+def assign_uncertainty(dataset: Injected[Dataset], relative_fraction: float | None = None,
                        stash: bool = True):
     """Replace uncertainties with the noise floor and a proportional error.
 

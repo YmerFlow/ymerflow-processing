@@ -72,12 +72,13 @@ import logging
 import re
 
 import numpy as np
+import pydantic
 
 from libaarhusxyz.xyz import XYZ, df_apply
 
-from ..dataset import role_key
+from ..dataset import Dataset, role_key
 from ..mask import CULLED, IN_USE, cull, enable, ensure, mark_step
-from ..pipeline import StepReport
+from ..pipeline import Injected, StepReport
 
 log = logging.getLogger(__name__)
 
@@ -157,15 +158,17 @@ def _gates_not_here(edit_columns, mask_columns) -> list:
     return outside
 
 
-def apply_manual_edits(dataset, diff: str | XYZ, checkpoint: str | None = None):
+def apply_manual_edits(dataset: Injected[Dataset], diff: pydantic.AnyUrl,
+                       checkpoint: str | None = None):
     """Apply a hand-authored in-use diff at the soundings it names.
 
     Parameters
     ----------
     dataset : Dataset
         The dataset to edit; its in-use masks are written in both directions.
-    diff : XYZ | str | Path
-        The edit set — a ``libaarhusxyz`` XYZ, or a path to one.
+    diff : str
+        A URL or path to the edit set. A Python caller may pass an already-loaded
+        ``libaarhusxyz`` XYZ instead.
     checkpoint : str | None
         A name for the state this diff is a difference from. Recorded on the
         run so the pairing survives; nothing is written here.

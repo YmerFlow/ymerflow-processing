@@ -42,9 +42,9 @@ import logging
 
 import numpy as np
 
-from ..dataset import HEIGHT_COLUMNS, find_column
+from ..dataset import HEIGHT_COLUMNS, Dataset, find_column
 from ..distribution import summarize
-from ..pipeline import MISSING, StepReport
+from ..pipeline import MISSING, Injected, StepReport
 from . import aggregate
 from .thresholds import (
     ASCENDING, GOOD, MARGINAL, OUT_OF_SPEC, classify, describe, is_tier,
@@ -95,7 +95,7 @@ def _check_it_is_a_height(heights, height_column, frame, dataset, report):
 
 
 def height_above_ground(
-    dataset,
+    dataset: Injected[Dataset],
     good_max: float,
     marginal_max: float,
     column: str | None = None,

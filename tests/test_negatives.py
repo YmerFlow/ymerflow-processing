@@ -157,7 +157,7 @@ def test_each_moment_has_its_own_start_gate():
 
     assert mask(dataset, 0)[1, 2] == CULLED
     assert mask(dataset, 1)[1, 2] == IN_USE
-    assert report.distributions["policy"]["start_gate"] == {"LM": 0, "HM": 4}
+    assert report.distributions["policy"]["start_gate"] == {"ch1": 0, "ch2": 4}
 
 
 def test_one_start_gate_and_a_mapping_naming_every_moment_agree():
@@ -175,9 +175,16 @@ def test_a_start_gate_for_a_moment_the_data_lacks_is_refused():
         cull_negatives(delivery(), start_gate={"LM": 4, "XM": 4})
 
 
-def test_a_start_gate_mapping_must_name_every_moment():
-    with pytest.raises(ValueError, match="start_gate names some channels but not"):
-        cull_negatives(delivery(), start_gate={"HM": 4})
+def test_a_partial_start_gate_mapping_defaults_the_rest():
+    """start_gate has a house default (0), so a mapping naming only HM leaves LM
+    at it rather than being refused."""
+    dataset = delivery({(1, 2): -1e-10})
+    dataset.layer_data[dataset.channels[1].data_key].iloc[1, 2] = -1e-10
+    dataset, report = cull_negatives(dataset, start_gate={"HM": 4})
+
+    assert mask(dataset, 0)[1, 2] == CULLED   # LM at the default 0: gate 2 culled
+    assert mask(dataset, 1)[1, 2] == IN_USE   # HM starts at gate 4: gate 2 kept
+    assert report.distributions["policy"]["start_gate"] == {"ch1": 0, "ch2": 4}
 
 
 def test_a_gate_already_disabled_is_not_claimed_as_a_finding():

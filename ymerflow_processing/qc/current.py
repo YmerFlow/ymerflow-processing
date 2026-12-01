@@ -78,8 +78,9 @@ import logging
 import numpy as np
 import pandas as pd
 
+from ..dataset import Dataset
 from ..distribution import summarize
-from ..pipeline import MISSING, UNJUDGED, StepReport
+from ..pipeline import MISSING, UNJUDGED, Injected, StepReport
 from . import aggregate
 from .thresholds import (
     CENTERED, GOOD, MARGINAL, OUT_OF_SPEC, classify, describe, is_tier,
@@ -208,7 +209,7 @@ def _worst(frames) -> np.ndarray:
 
 
 def transmitter_stability(
-    dataset,
+    dataset: Injected[Dataset],
     good_fraction: float,
     marginal_fraction: float,
     nominal_good_fraction: float | None = None,

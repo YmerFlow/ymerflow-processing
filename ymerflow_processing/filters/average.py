@@ -155,9 +155,9 @@ import numpy as np
 import pandas as pd
 
 from ..distribution import summarize
-from ..dataset import STASH_PREFIX, stash_key
+from ..dataset import STASH_PREFIX, Dataset, stash_key
 from ..mask import CULLED, apply_policy, cull, in_use, mark_step
-from ..pipeline import StepReport
+from ..pipeline import Injected, StepReport
 
 log = logging.getLogger(__name__)
 
@@ -416,44 +416,55 @@ def _check(key: str, own: dict) -> None:
                          f"{own['independent_fraction']:g}.")
 
 
-def average_along_line(dataset, width_first: int | dict[str, int],
-                       width_last: int | dict[str, int] | None = None,
+def average_along_line(dataset: Injected[Dataset],
+                       width_first: dict[str, int] = {}, width_first_default: int | None = None,
+                       width_last: dict[str, int] = {}, width_last_default: int | None = None,
                        method: str = HANN,
-                       min_valid_fraction: float | dict[str, float] = 0.5,
+                       min_valid_fraction: dict[str, float] = {}, min_valid_fraction_default: float | None = 0.5,
                        decimate_to: float | None = None,
                        line_column: str | None = None, stash: bool = True,
-                       alpha: float | dict[str, float] = 0.1,
-                       max_weight_factor: float | dict[str, float] = 10.0,
-                       independent_fraction: float | dict[str, float] = 0.0):
+                       alpha: dict[str, float] = {}, alpha_default: float | None = 0.1,
+                       max_weight_factor: dict[str, float] = {}, max_weight_factor_default: float | None = 10.0,
+                       independent_fraction: dict[str, float] = {}, independent_fraction_default: float | None = 0.0):
     """Average each sounding with its along-line neighbours.
 
-    The widths, ``min_valid_fraction`` and the robust stack's three settings
-    are per channel: one value for every channel, or a mapping by channel key
-    or moment name (``{"LM": 11, "HM": 21}``) naming every channel, since a
-    dual-moment system's moments differ in gate count and noise.
+    The widths, ``min_valid_fraction`` and the robust stack's three settings are
+    per channel, since a dual-moment system's moments differ in gate count and
+    noise. Each is split in two: ``foo`` a mapping of per-channel overrides by
+    channel key or moment name (``{"LM": 11, "HM": 21}``), and ``foo_default``
+    the value every channel the mapping does not name takes. ``method``,
+    ``decimate_to``, ``line_column`` and ``stash`` describe the step and stay one
+    value.
 
     Parameters
     ----------
     dataset : Dataset
         The dataset to average; data and uncertainty arrays are replaced, and
         with ``decimate_to`` soundings are dropped.
-    width_first : int | dict
-        Window width in soundings at the first gate in use. One value, or a
-        mapping by channel key or moment name.
-    width_last : int | dict | None
-        Width at the last gate in use, in the same forms. Equal to
-        ``width_first`` if unset, giving a constant window.
+    width_first : dict
+        Per-channel overrides: window width in soundings at the first gate in
+        use.
+    width_first_default : int | None
+        The width for every channel not named in ``width_first``.
+    width_last : dict
+        Per-channel overrides: width at the last gate in use.
+    width_last_default : int | None
+        The width for every channel not named in ``width_last``. Equal to
+        ``width_first`` when neither is given, for a constant window.
     method : str
         ``hann`` (default), ``gaussian``, ``boxcar`` or ``robust_stack``.
         ``robust_stack`` is an alpha-trimmed, weight-capped inverse-variance
         mean whose error is the window's total spread, with odd widths; see the
         module docstring. ``hybrid`` is accepted as its earlier name.
         ``boxcar`` is a flat kernel kept for reproducing a previous run.
-    min_valid_fraction : float | dict
-        For the tapered methods, the **effective** sample size a window must
-        reach, as a fraction of its width. For ``robust_stack``, the **count**
-        of valid neighbours, ``max(2, ceil(fraction × width))``. One value, or
-        a mapping by channel key or moment name.
+    min_valid_fraction : dict
+        Per-channel overrides. For the tapered methods, the **effective** sample
+        size a window must reach, as a fraction of its width. For
+        ``robust_stack``, the **count** of valid neighbours, ``max(2, ceil(
+        fraction × width))``.
+    min_valid_fraction_default : float | None
+        The value for every channel not named in ``min_valid_fraction``. 0.5 by
+        default.
     decimate_to : float | None
         Keep only soundings this far apart along the line, in CRS units. Drops
         soundings, changing the dataset's extent.
@@ -461,20 +472,25 @@ def average_along_line(dataset, width_first: int | dict[str, int],
         Which column identifies the line. Discovered if unset.
     stash : bool
         Keep the unaveraged values and uncertainties alongside.
-    alpha : float | dict
-        ``robust_stack`` only: the fraction trimmed from each end of the
-        sorted values in a window. One value, or a mapping by channel key or
-        moment name.
-    max_weight_factor : float | dict
-        ``robust_stack`` only: the cap on any weight, as a multiple of the
-        window's median weight. One value, or a mapping by channel key or
-        moment name.
-    independent_fraction : float | dict
-        ``robust_stack`` only, 0 to 1: how independent neighbouring soundings
-        are. The error variance is divided by ``max(1, fraction × n)``. 0 keeps
-        the window's total spread as the error; 1 is the standard error of the
-        mean for fully independent soundings. One value, or a mapping by
-        channel key or moment name.
+    alpha : dict
+        ``robust_stack`` only, per-channel overrides: the fraction trimmed from
+        each end of the sorted values in a window.
+    alpha_default : float | None
+        The value for every channel not named in ``alpha``. 0.1 by default.
+    max_weight_factor : dict
+        ``robust_stack`` only, per-channel overrides: the cap on any weight, as
+        a multiple of the window's median weight.
+    max_weight_factor_default : float | None
+        The value for every channel not named in ``max_weight_factor``. 10.0 by
+        default.
+    independent_fraction : dict
+        ``robust_stack`` only, per-channel overrides, 0 to 1: how independent
+        neighbouring soundings are. The error variance is divided by ``max(1,
+        fraction × n)``. 0 keeps the window's total spread as the error; 1 is
+        the standard error of the mean for fully independent soundings.
+    independent_fraction_default : float | None
+        The value for every channel not named in ``independent_fraction``. 0.0
+        by default.
 
     Returns
     -------
@@ -493,9 +509,20 @@ def average_along_line(dataset, width_first: int | dict[str, int],
         report.notes.append("No soundings or no channels; nothing to average.")
         return dataset, report
 
+    width_first = dataset.with_default(width_first, width_first_default)
+    # width_last falls back to width_first only when neither its mapping nor its
+    # default was given, so a constant window still needs only width_first.
+    if not width_last and width_last_default is None:
+        width_last = width_first
+    else:
+        width_last = dataset.with_default(width_last, width_last_default)
+    min_valid_fraction = dataset.with_default(min_valid_fraction, min_valid_fraction_default)
+    alpha = dataset.with_default(alpha, alpha_default)
+    max_weight_factor = dataset.with_default(max_weight_factor, max_weight_factor_default)
+    independent_fraction = dataset.with_default(independent_fraction, independent_fraction_default)
+
     settings = dataset.settings_per_channel(
-        width_first=width_first,
-        width_last=width_first if width_last is None else width_last,
+        width_first=width_first, width_last=width_last,
         min_valid_fraction=min_valid_fraction, alpha=alpha,
         max_weight_factor=max_weight_factor, independent_fraction=independent_fraction)
     for key, own in settings.items():

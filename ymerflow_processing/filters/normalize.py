@@ -29,25 +29,28 @@ import logging
 
 import numpy as np
 
-from ..dataset import STASH_PREFIX, stash_key
+from ..dataset import STASH_PREFIX, Dataset, stash_key
 from ..distribution import summarize
-from ..pipeline import StepReport
+from ..pipeline import Injected, StepReport
 
 log = logging.getLogger(__name__)
 
 CATEGORY = "corrections"
 
 
-def apply_nominal_current(dataset, columns: str | dict[str, str] | None = None, stash: bool = True):
+def apply_nominal_current(dataset: Injected[Dataset], columns: str = None,
+                          stash: bool = True):
     """Overwrite the per-sounding transmitter current with the declared nominal.
 
     Parameters
     ----------
     dataset : Dataset
         The dataset whose current columns are overwritten.
-    columns : dict | None
-        Which ``flightlines`` column holds each channel's current, per channel
-        key or moment name. Discovered if unset.
+    columns : str
+        Which ``flightlines`` column holds the transmitter current. Discovered
+        if unset. A Python caller may pass a per-channel ``dict`` by channel key
+        or moment name instead, since a dual-moment system's moments have their
+        own current columns.
     stash : bool
         Keep the measured values alongside, under the column's name with
         ``orig_`` in front.

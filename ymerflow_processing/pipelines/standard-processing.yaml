@@ -50,7 +50,7 @@ steps:
   # because the criterion is survey-specific: a high-altitude test line is
   # recognized by altitude on one survey and by line number on another.
   #
-  # - classify_lines: {criterion: altitude, line_type: HighAltitude, threshold: 200}
+  # - classify_lines: {criterion: height_threshold, line_type: HighAltitude, threshold: 200}
   # - select_lines: {criterion: line_type, line_types: [Production]}
 
   # ── 2 · Geometry and corrections ───────────────────────────────────────────
@@ -109,32 +109,35 @@ steps:
   # where the effect grew large enough to flip the sign, not where it started —
   # so taking one gate earlier is a statement about physics, not caution.
 
+  # Each per-channel parameter is a {foo, foo_default} pair: foo_default is the
+  # value for every moment, and foo a mapping overriding named ones. One value
+  # for all is just the default; differ the moments with the mapping.
   - cull_negatives:
-      start_gate: 5           # early gates are turn-off contaminated anyway
-      spread_earlier: 1
-      disable_tail: true      # a transient does not recover once it has gone bad
+      start_gate_default: 5         # early gates are turn-off contaminated anyway
+      spread_earlier_default: 1
+      disable_tail_default: true    # a transient does not recover once it has gone bad
 
   - cull_by_slope:
-      shallowest: -0.5        # a decay flatter than this is not a transient
-      steepest: -4.0          # steeper than this is not earth
-      start_gate: 5
-      spread_earlier: 1
+      shallowest_default: -0.5      # a decay flatter than this is not a transient
+      steepest_default: -4.0        # steeper than this is not earth
+      start_gate_default: 5
+      spread_earlier_default: 1
 
   - cull_by_curvature:
-      max_curvature: 1.0      # a transient is smooth in log-log
-      start_gate: 5
-      spread_earlier: 1
+      max_curvature_default: 1.0    # a transient is smooth in log-log
+      start_gate_default: 5
+      spread_earlier_default: 1
 
   - cull_below_noise_floor:
       margin: 1.0             # multiples of the estimated floor
 
   - cull_by_uncertainty:
-      max_uncertainty: 0.5    # relative: 0.5 is a 50% error bar
+      max_uncertainty_default: 0.5  # relative: 0.5 is a 50% error bar
 
   # A sounding with almost nothing left is not a sounding. Drop it rather than
   # handing the inversion two gates to fit a layered earth to.
   - cull_sparse_soundings:
-      minimum_gates: 5
+      minimum_gates_default: 5
 
   # ── 5 · Averaging ──────────────────────────────────────────────────────────
   # After culling, so bad data is not smeared into its neighbours, and after
@@ -149,10 +152,10 @@ steps:
   # response stops changing.
 
   - average_along_line:
-      width_first: 3          # soundings, at the first gate
-      width_last: 9           # at the last gate
+      width_first_default: 3        # soundings, at the first gate
+      width_last_default: 9         # at the last gate
       method: hann            # tapered; boxcar is kept only for reproducing old runs
-      min_valid_fraction: 0.5
+      min_valid_fraction_default: 0.5
 
   # ── 6 · Manual editing ─────────────────────────────────────────────────────
   # Last, always. A human looked at this data and made a decision; nothing

@@ -50,9 +50,10 @@ import logging
 
 import numpy as np
 
+from ..dataset import Dataset
 from ..distribution import summarize
 from ..mask import CULLED, provenance_key, step_codes
-from ..pipeline import OPTIONAL, UNJUDGED, StepReport
+from ..pipeline import OPTIONAL, UNJUDGED, Injected, StepReport
 from . import aggregate
 from .thresholds import (
     ASCENDING, GOOD, MARGINAL, OUT_OF_SPEC, classify, describe, is_tier,
@@ -65,7 +66,7 @@ STEP = "culled_fraction"
 
 
 def culled_fraction(
-    dataset,
+    dataset: Injected[Dataset],
     good_max: float | None = None,
     marginal_max: float | None = None,
     output_column: str = "qs_culled",

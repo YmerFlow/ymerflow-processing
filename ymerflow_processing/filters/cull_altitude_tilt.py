@@ -65,9 +65,9 @@ import logging
 
 import numpy as np
 
-from ..dataset import PITCH_COLUMNS, ROLL_COLUMNS, find_column
+from ..dataset import PITCH_COLUMNS, ROLL_COLUMNS, Dataset, find_column
 from ..mask import cull, mark_step
-from ..pipeline import StepReport
+from ..pipeline import Injected, StepReport
 from ..qc.thresholds import recorded_thresholds
 
 log = logging.getLogger(__name__)
@@ -105,7 +105,7 @@ def _limit(name, given, thresholds, report):
 
 
 def cull_by_altitude_tilt(
-    dataset,
+    dataset: Injected[Dataset],
     max_pitch: float | None = None,
     max_roll: float | None = None,
     max_altitude: float | None = None,

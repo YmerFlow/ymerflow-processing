@@ -53,11 +53,13 @@ discovering.
 """
 
 import logging
+import typing
 
 import numpy as np
 import pandas as pd
 
-from ..pipeline import StepReport
+from ..dataset import Dataset
+from ..pipeline import Injected, StepReport
 
 log = logging.getLogger(__name__)
 
@@ -108,7 +110,9 @@ def _check_label(label: str) -> str:
     return label
 
 
-def classify_lines(dataset, criterion: str, line_type: str,
+def classify_lines(dataset: Injected[Dataset],
+                   criterion: typing.Literal["height_threshold", "explicit"],
+                   line_type: str,
                    threshold: float | None = None,
                    lines: list[int | str] | None = None,
                    altitude_column: str | None = None,
@@ -223,7 +227,9 @@ def classify_lines(dataset, criterion: str, line_type: str,
     return dataset, report
 
 
-def select_lines(dataset, criterion: str, line_types: list[str] | None = None,
+def select_lines(dataset: Injected[Dataset],
+                 criterion: typing.Literal["line_type", "explicit_lines"],
+                 line_types: list[str] | None = None,
                  lines: list[int | str] | None = None,
                  line_column: str | None = None):
     """Reduce the dataset to the flightlines wanted. **Drops soundings.**

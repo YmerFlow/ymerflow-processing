@@ -35,9 +35,10 @@ import logging
 
 import numpy as np
 
+from ..dataset import Dataset
 from ..distribution import summarize
 from ..mask import apply_policy, check_policy, cull, in_use, mark_step
-from ..pipeline import StepReport
+from ..pipeline import Injected, StepReport
 from ..transient import log_curvature
 
 log = logging.getLogger(__name__)
@@ -68,37 +69,45 @@ def _check(own: dict) -> None:
     check_policy(own)
 
 
-def cull_by_curvature(dataset, max_curvature: float | dict[str, float] | None = None,
-                      min_curvature: float | dict[str, float] | None = None,
-                      start_gate: int | dict[str, int] = 0,
-                      spread_earlier: int | dict[str, int] = 0,
-                      disable_tail: bool | dict[str, bool] = False):
+def cull_by_curvature(dataset: Injected[Dataset],
+                      max_curvature: dict[str, float] = {}, max_curvature_default: float | None = None,
+                      min_curvature: dict[str, float] = {}, min_curvature_default: float | None = None,
+                      start_gate: dict[str, int] = {}, start_gate_default: int = 0,
+                      spread_earlier: dict[str, int] = {}, spread_earlier_default: int = 0,
+                      disable_tail: dict[str, bool] = {}, disable_tail_default: bool = False):
     """Disable data whose local curvature is implausible.
 
-    Every parameter is per channel: one value for every channel, or a mapping
-    by channel key or moment name (``{"LM": 3.0, "HM": 0.75}``) naming every
-    channel. On a dual-moment survey the high moment is far cleaner than the
-    low one at the same gate times, so one bound cannot serve both.
+    Every parameter is per channel, since on a dual-moment survey the high
+    moment is far cleaner than the low one at the same gate times and one bound
+    cannot serve both. Each is split in two: ``foo`` a mapping of per-channel
+    overrides by channel key or moment name (``{"LM": 3.0, "HM": 0.75}``), and
+    ``foo_default`` the value every channel the mapping does not name takes.
 
     Parameters
     ----------
     dataset : Dataset
         The dataset to cull; its in-use masks are written.
-    max_curvature : float | dict | None
-        Curvature above this is culled (filter_27). One value, or a mapping by
-        channel key or moment name.
-    min_curvature : float | dict | None
-        Curvature below this is culled (filter_28). One value, or a mapping by
-        channel key or moment name.
-    start_gate : int | dict
-        Where evaluation begins, 0-based, counted in each channel's own gates.
-        One value, or a mapping by channel key or moment name.
-    spread_earlier : int | dict
-        Also disable this many gates before each hit. One value, or a mapping
-        by channel key or moment name.
-    disable_tail : bool | dict
-        Also disable everything after the earliest hit. One value, or a mapping
-        by channel key or moment name.
+    max_curvature : dict
+        Per-channel overrides: curvature above this is culled (filter_27).
+    max_curvature_default : float | None
+        The upper bound for every channel not named in ``max_curvature``.
+    min_curvature : dict
+        Per-channel overrides: curvature below this is culled (filter_28).
+    min_curvature_default : float | None
+        The lower bound for every channel not named in ``min_curvature``.
+    start_gate : dict
+        Per-channel overrides for where evaluation begins, 0-based, counted in
+        each channel's own gates.
+    start_gate_default : int
+        The starting gate for every channel not named in ``start_gate``.
+    spread_earlier : dict
+        Per-channel overrides: also disable this many gates before each hit.
+    spread_earlier_default : int
+        The spread for every channel not named in ``spread_earlier``.
+    disable_tail : dict
+        Per-channel overrides: also disable everything after the earliest hit.
+    disable_tail_default : bool
+        The tail policy for every channel not named in ``disable_tail``.
 
     Returns
     -------
@@ -108,6 +117,12 @@ def cull_by_curvature(dataset, max_curvature: float | dict[str, float] | None = 
     report = StepReport(step=STEP)
     frame = dataset.flightlines
     report.soundings_total = 0 if frame is None else len(frame)
+
+    max_curvature = dataset.with_default(max_curvature, max_curvature_default)
+    min_curvature = dataset.with_default(min_curvature, min_curvature_default)
+    start_gate = dataset.with_default(start_gate, start_gate_default)
+    spread_earlier = dataset.with_default(spread_earlier, spread_earlier_default)
+    disable_tail = dataset.with_default(disable_tail, disable_tail_default)
 
     settings = dataset.settings_per_channel(
         max_curvature=max_curvature, min_curvature=min_curvature,

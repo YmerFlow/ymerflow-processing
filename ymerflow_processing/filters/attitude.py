@@ -76,8 +76,8 @@ import numpy as np
 import pandas as pd
 
 from ..distribution import summarize
-from ..dataset import PITCH_COLUMNS, ROLL_COLUMNS, STASH_PREFIX, find_column, stash_key
-from ..pipeline import StepReport
+from ..dataset import PITCH_COLUMNS, ROLL_COLUMNS, STASH_PREFIX, Dataset, find_column, stash_key
+from ..pipeline import Injected, StepReport
 
 log = logging.getLogger(__name__)
 
@@ -152,7 +152,7 @@ def _named_but_absent(frame, pitch_column, roll_column):
             )
 
 
-def correct_tilt_1d(dataset, pitch_column: str | None = None,
+def correct_tilt_1d(dataset: Injected[Dataset], pitch_column: str | None = None,
                     roll_column: str | None = None,
                     max_correction: float = 4.0,
                     again: bool = False, stash: bool = True):
@@ -284,7 +284,7 @@ def correct_tilt_1d(dataset, pitch_column: str | None = None,
     return dataset, report
 
 
-def zero_attitude(dataset, pitch_column: str | None = None,
+def zero_attitude(dataset: Injected[Dataset], pitch_column: str | None = None,
                   roll_column: str | None = None, stash: bool = True):
     """Force the recorded attitude to zero, keeping the originals.
 

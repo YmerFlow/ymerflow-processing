@@ -56,13 +56,14 @@ import re
 
 import numpy as np
 import pandas as pd
+import pydantic
 
 from libaarhusxyz.xyz import XYZ
 
 from ..dataset import Dataset
 from ..distribution import summarize
 from ..mask import in_use
-from ..pipeline import StepReport
+from ..pipeline import Injected, StepReport
 
 log = logging.getLogger(__name__)
 
@@ -250,16 +251,17 @@ def ensure_misfit(dataset, channel, result=None):
     return computed
 
 
-def compute_misfit(dataset, result: str | XYZ | Dataset, rms_column: str = RMS_COLUMN):
+def compute_misfit(dataset: Injected[Dataset], result: pydantic.AnyUrl,
+                   rms_column: str = RMS_COLUMN):
     """Write misfit between the data and a forward synthetic as columns.
 
     Parameters
     ----------
     dataset : Dataset
         The measurements; the misfit columns are written to it.
-    result : XYZ | Dataset | str | Path
-        A previous inversion's or forward model's output — an XYZ, a Dataset,
-        or a path to one.
+    result : str
+        A URL or path to a previous inversion's or forward model's output. A
+        Python caller may pass a loaded ``XYZ`` or ``Dataset`` instead.
     rms_column : str
         Where the per-sounding root-mean-square misfit goes.
 

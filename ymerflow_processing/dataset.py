@@ -817,6 +817,48 @@ class Dataset:
             resolved[self.channel(str(wanted)).key] = setting
         return resolved
 
+    def with_default(self, overrides, default):
+        """One per-channel setting from a mapping of overrides plus a default.
+
+        The scalar-or-mapping split: a parameter that used to be
+        ``foo: float | dict`` is now two single-type fields — ``foo`` a mapping
+        of per-channel overrides and ``foo_default`` the value every channel not
+        named in it takes. This folds the pair back into the one value
+        :meth:`resolve_per_channel`, :meth:`resolve_for_every_channel` and
+        :meth:`settings_per_channel` already read, so a step resolves it exactly
+        as before.
+
+        Parameters
+        ----------
+        overrides : dict | object
+            The per-channel overrides, by channel key or moment name. An empty
+            mapping means "no override": ``default`` reaches every channel. A
+            bare scalar — the pre-split convention, or a Python caller passing
+            one value — is taken as every channel's value unchanged.
+        default : object
+            The value for every channel the mapping does not name.
+
+        Returns
+        -------
+        object | dict
+            ``default`` when nothing is overridden; a bare scalar unchanged; the
+            overrides filled out to every channel from ``default`` when ``default``
+            is set; or the overrides resolved but left partial when ``default`` is
+            ``None`` — so a consumer that demands every channel (a required
+            setting through :meth:`resolve_for_every_channel`) still refuses an
+            incomplete mapping with its own message, and one that reads a mapping
+            as a subset (an optional nomination) still treats the unnamed
+            channels as unset.
+        """
+        if not isinstance(overrides, dict):
+            return overrides
+        if not overrides:
+            return default
+        resolved = self.resolve_per_channel(overrides)
+        if default is None:
+            return resolved
+        return {ch.key: resolved.get(ch.key, default) for ch in self.channels}
+
     def resolve_for_every_channel(self, value, parameter: str) -> dict[str, Any]:
         """Expand a per-channel setting that every channel must have.
 

@@ -53,9 +53,9 @@ import logging
 import numpy as np
 import pandas as pd
 
-from ..dataset import find_column
+from ..dataset import Dataset, find_column
 from ..distribution import summarize
-from ..pipeline import MISSING, StepReport
+from ..pipeline import MISSING, Injected, StepReport
 from . import aggregate
 from .thresholds import (
     GOOD, MARGINAL, OUT_OF_SPEC, WINDOW, classify, describe, is_tier,
@@ -155,7 +155,7 @@ def _seconds(frame, xyz, column: str | None):
 
 
 def ground_speed(
-    dataset,
+    dataset: Injected[Dataset],
     good_min: float,
     good_max: float,
     marginal_min: float,

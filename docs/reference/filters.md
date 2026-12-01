@@ -13,7 +13,7 @@ dataset in, dataset out. These change the data.
 Label flightlines, without removing anything.
 
 ```python
-classify_lines(criterion: str, line_type: str, threshold: float | None = None, lines: list[int | str] | None = None, altitude_column: str | None = None, line_column: str | None = None, default_line_type: str = 'Production')
+classify_lines(criterion: Literal['height_threshold', 'explicit'], line_type: str, threshold: float | None = None, lines: list[int | str] | None = None, altitude_column: str | None = None, line_column: str | None = None, default_line_type: str = 'Production')
 ```
 
 | parameter | default | |
@@ -31,7 +31,7 @@ classify_lines(criterion: str, line_type: str, threshold: float | None = None, l
 Reduce the dataset to the flightlines wanted. **Drops soundings.**
 
 ```python
-select_lines(criterion: str, line_types: list[str] | None = None, lines: list[int | str] | None = None, line_column: str | None = None)
+select_lines(criterion: Literal['line_type', 'explicit_lines'], line_types: list[str] | None = None, lines: list[int | str] | None = None, line_column: str | None = None)
 ```
 
 | parameter | default | |
@@ -46,7 +46,7 @@ select_lines(criterion: str, line_types: list[str] | None = None, lines: list[in
 Keep only the channels whose ``criterion`` value is in ``keep``.
 
 ```python
-select_moments(criterion: str, keep: list[str], drop_system_blocks: bool = True, drop_unclaimed: bool = False)
+select_moments(criterion: Literal['component', 'moment'], keep: list[str], drop_system_blocks: bool = True, drop_unclaimed: bool = False)
 ```
 
 | parameter | default | |
@@ -63,12 +63,12 @@ select_moments(criterion: str, keep: list[str], drop_system_blocks: bool = True,
 Overwrite the per-sounding transmitter current with the declared nominal.
 
 ```python
-apply_nominal_current(columns: str | dict[str, str] | None = None, stash: bool = True)
+apply_nominal_current(columns: str = None, stash: bool = True)
 ```
 
 | parameter | default | |
 |---|---|---|
-| `columns` | `None` | Which ``flightlines`` column holds each channel's current, per channel key or moment name. Discovered if unset. |
+| `columns` | `None` | Which ``flightlines`` column holds the transmitter current. Discovered if unset. A Python caller may pass a per-channel ``dict`` by channel key or moment name instead, since a dual-moment system's moments have their own current columns. |
 | `stash` | `True` | Keep the measured values alongside, under the column's name with ``orig_`` in front. |
 
 ### `apply_terrain_model`
@@ -76,12 +76,12 @@ apply_nominal_current(columns: str | dict[str, str] | None = None, stash: bool =
 Re-express altitude against a terrain model.
 
 ```python
-apply_terrain_model(terrain: str | rasterio.io.DatasetReader, crs: str | None = None, band: int = 1, preserve: str = 'elevation', altitude_column: str | None = None, elevation_column: str | None = None, stash: bool = True)
+apply_terrain_model(terrain: pydantic.networks.AnyUrl, crs: str | None = None, band: int = 1, preserve: Literal['elevation', 'altitude'] = 'elevation', altitude_column: str | None = None, elevation_column: str | None = None, stash: bool = True)
 ```
 
 | parameter | default | |
 |---|---|---|
-| `terrain` | `required` | The terrain model — an open ``rasterio`` dataset or a path. Its values are ground elevation in the same vertical units as the delivery. |
+| `terrain` | `required` | A URL or path to the terrain model, whose values are ground elevation in the same vertical units as the delivery. A Python caller may pass an open ``rasterio`` dataset instead. |
 | `crs` | `None` | The survey's horizontal CRS, needed only if it differs from the raster's. Taken from the dataset when it carries one. |
 | `band` | `1` | Which raster band holds elevation. |
 | `preserve` | `'elevation'` | ``elevation`` — hold the instrument's elevation and recompute altitude, which is the default and almost always right; or ``altitude`` — trust the altimeter and move the instrument instead. |
@@ -139,12 +139,12 @@ assign_uncertainty(relative_fraction: float | None = None, stash: bool = True)
 Write misfit between the data and a forward synthetic as columns.
 
 ```python
-compute_misfit(result: str | libaarhusxyz.xyz.XYZ | ymerflow_processing.dataset.Dataset, rms_column: str = 'resdata')
+compute_misfit(result: pydantic.networks.AnyUrl, rms_column: str = 'resdata')
 ```
 
 | parameter | default | |
 |---|---|---|
-| `result` | `required` | A previous inversion's or forward model's output — an XYZ, a Dataset, or a path to one. |
+| `result` | `required` | A URL or path to a previous inversion's or forward model's output. A Python caller may pass a loaded ``XYZ`` or ``Dataset`` instead. |
 | `rms_column` | `'resdata'` | Where the per-sounding root-mean-square misfit goes. |
 
 ### `inflate_uncertainty`
@@ -152,20 +152,21 @@ compute_misfit(result: str | libaarhusxyz.xyz.XYZ | ymerflow_processing.dataset.
 Add ``fraction`` to the uncertainty of the nominated gates.
 
 ```python
-inflate_uncertainty(fraction: float | dict[str, float], gates: int | str | list[int | str] | dict | None = None)
+inflate_uncertainty(fraction: dict[str, float] = {}, fraction_default: float | None = None, gates: str = None)
 ```
 
 | parameter | default | |
 |---|---|---|
-| `fraction` | `required` | How much to add, as a fraction — ``0.02`` is two percentage points. Negative reduces. Per channel key or moment name (``{"ch1": 0.02}``), or one value for every channel. |
-| `gates` | `None` | Which gates, per channel or one nomination for all. A single index, a list, or an inclusive ``"first-last"`` range. Every gate if unset. |
+| `fraction` | `{}` | Per-channel overrides: how much to add, as a fraction — ``0.02`` is two percentage points, negative reduces — by channel key or moment name (``{"ch1": 0.02}``). |
+| `fraction_default` | `None` | The amount for every channel not named in ``fraction``. |
+| `gates` | `None` | Which gates, as the one-string DSL (see :func:`~ymerflow_processing.filters.inuse_gates.parse_gate_dsl`): a single index, an inclusive ``first-last`` range, or several comma-separated, each bare (every channel) or ``channel:``-prefixed. Every gate if unset. A Python caller may still pass an ``int``, a ``list`` or a per-channel ``dict``. |
 
 ### `set_noise_floor`
 
 Set the dataset's noise floor — supplied or estimated — for every consumer.
 
 ```python
-set_noise_floor(scope: str = 'per_dataset', noise_level_1ms: float | None = None, noise_exponent: float = -0.5, fit_exponent: bool = False, late_gates: int | dict[str, int] | None = None)
+set_noise_floor(scope: Literal['per_line', 'per_flight', 'per_dataset'] = 'per_dataset', noise_level_1ms: float | None = None, noise_exponent: float = -0.5, fit_exponent: bool = False, late_gates: dict[str, int] = {}, late_gates_default: int | None = None)
 ```
 
 | parameter | default | |
@@ -174,7 +175,8 @@ set_noise_floor(scope: str = 'per_dataset', noise_level_1ms: float | None = None
 | `noise_level_1ms` | `None` | The absolute floor at 1 ms in physical units (V/Am², before moment normalization) — the instrument's own dB/dt noise, the same number SimPEG's ``uncertainties__noise_level_1ms`` takes. Applied to the data it is divided by each channel's dipole moment and compared against the physical form ``dbdt × scalefactor × GateFactor``. Absent means estimate it from the late-gate scatter, and an estimated floor is in the raw arrays' own units instead. |
 | `noise_exponent` | `-0.5` | The power-law slope of the floor in time. ``-0.5`` is what ambient noise does for every airborne TEM system in use, so it is a fixed number rather than an estimate. |
 | `fit_exponent` | `False` | Fit the slope from the data instead of using ``noise_exponent``. For checking the assumption: a fitted value far from ``-0.5`` usually means the gates fitted over are not ambient noise. The fitted value is reported under ``measured`` whether or not it is applied. |
-| `late_gates` | `None` | How many trailing gates to estimate from. Enough to fit a slope, few enough to be noise-dominated; the last third by default. One value for every channel, or a mapping by channel key or moment name (``{"LM": 6, "HM": 10}``) naming every channel. The per-gate scatter is reported so the choice is checkable rather than trusted. |
+| `late_gates` | `{}` | Per-channel overrides: how many trailing gates to estimate from, by channel key or moment name (``{"LM": 6, "HM": 10}``), since the moments' gate counts differ. |
+| `late_gates_default` | `None` | How many trailing gates for every channel not named in ``late_gates``. Enough to fit a slope, few enough to be noise-dominated; the last third by default (unset). The per-gate scatter is reported so the choice is checkable rather than trusted. |
 
 ## cull soundings
 
@@ -201,12 +203,13 @@ cull_by_altitude_tilt(max_pitch: float | None = None, max_roll: float | None = N
 Disable soundings whose usable gate count has fallen below ``minimum``.
 
 ```python
-cull_sparse_soundings(minimum_gates: int | dict[str, int])
+cull_sparse_soundings(minimum_gates: dict[str, int] = {}, minimum_gates_default: int | None = None)
 ```
 
 | parameter | default | |
 |---|---|---|
-| `minimum_gates` | `required` | Fewest usable gates a sounding may have and still be kept, per channel. Inclusive — a sounding with exactly this many is kept, since "at least N gates" is how the requirement is stated. One value for every channel, or a mapping by channel key or moment name (``{"LM": 5, "HM": 8}``) naming every channel, since the moments' gate counts differ. **No default:** how many gates constrain a model depends on how many layers the inversion solves for. |
+| `minimum_gates` | `{}` | Per-channel overrides: fewest usable gates a sounding may have and still be kept. Inclusive — a sounding with exactly this many is kept, since "at least N gates" is how the requirement is stated. |
+| `minimum_gates_default` | `None` | The minimum for every channel not named in ``minimum_gates``. **No house default:** how many gates constrain a model depends on how many layers the inversion solves for, so one of the mapping or this must be given. |
 
 ## cull gates
 
@@ -215,12 +218,12 @@ cull_sparse_soundings(minimum_gates: int | dict[str, int])
 Apply a hand-authored in-use diff at the soundings it names.
 
 ```python
-apply_manual_edits(diff: str | libaarhusxyz.xyz.XYZ, checkpoint: str | None = None)
+apply_manual_edits(diff: pydantic.networks.AnyUrl, checkpoint: str | None = None)
 ```
 
 | parameter | default | |
 |---|---|---|
-| `diff` | `required` | The edit set — a ``libaarhusxyz`` XYZ, or a path to one. |
+| `diff` | `required` | A URL or path to the edit set. A Python caller may pass an already-loaded ``libaarhusxyz`` XYZ instead. |
 | `checkpoint` | `None` | A name for the state this diff is a difference from. Recorded on the run so the pairing survives; nothing is written here. |
 
 ### `cull_below_noise_floor`
@@ -243,54 +246,70 @@ cull_below_noise_floor(margin: float = 1.0, start_gate: int = 0, spread_earlier:
 Mark, and optionally cull, gates the survey's basis cannot reproduce.
 
 ```python
-cull_by_coupling(action: str = 'flag', max_reconstruction_error: float | dict[str, float] = 2.5, min_confidence: float | dict[str, float] = 0.99, cull_below_confidence: float | dict[str, float] | None = None, window: float | dict[str, float] = 15.0, max_uncertainty: float | dict[str, float] = 0.2, n_components: int | dict[str, int] = 8, confidence_column: str = 'qs_coupling', start_gate: int | dict[str, int] = 0, spread_earlier: int | dict[str, int] = 1, disable_tail: bool | dict[str, bool] = True)
+cull_by_coupling(action: str = 'flag', max_reconstruction_error: dict[str, float] = {}, max_reconstruction_error_default: float | None = 2.5, min_confidence: dict[str, float] = {}, min_confidence_default: float | None = 0.99, cull_below_confidence: dict[str, float] = {}, cull_below_confidence_default: float | None = None, window: dict[str, float] = {}, window_default: float | None = 15.0, max_uncertainty: dict[str, float] = {}, max_uncertainty_default: float | None = 0.2, n_components: dict[str, int] = {}, n_components_default: int | None = 8, confidence_column: str = 'qs_coupling', start_gate: dict[str, int] = {}, start_gate_default: int = 0, spread_earlier: dict[str, int] = {}, spread_earlier_default: int = 1, disable_tail: dict[str, bool] = {}, disable_tail_default: bool = True)
 ```
 
 | parameter | default | |
 |---|---|---|
 | `action` | `'flag'` | ``flag`` writes the coupling table and confidence only; ``cull`` also applies the table to the mask. |
-| `max_reconstruction_error` | `2.5` | A gate reconstructs when its error is below this many standard deviations of its assigned uncertainty. Asif et al.'s ``α``, 2.5. Lower is stricter. One value, or a mapping by channel key or moment name. |
-| `min_confidence` | `0.99` | A sounding whose smoothed confidence, the fraction of its gates that reconstruct, exceeds this keeps every gate. Asif et al.'s ``β_max``; 0.99 calibrated on a hand-edited VTEM survey (their airborne value was 0.86, their ground value 0.99). Higher is stricter. A fraction, 0..1. One value, or a mapping by channel key or moment name. |
-| `cull_below_confidence` | `None` | Below this smoothed confidence every gate of the sounding is culled; between it and ``min_confidence`` only gates within one standard deviation survive. ``0.80 × min_confidence`` if unset, as in Asif et al. A fraction, at most ``min_confidence``. One value, or a mapping by channel key or moment name. |
-| `window` | `15.0` | The along-line length the data are averaged over before they are judged, in the survey's horizontal units (meters for a projected CRS). The confidence is averaged over twice this. Asif et al. average 7 raw stacks; 15 m is that at a 10 Hz SkyTEM spacing of about 2.2 m. Set by the sounding spacing, not a strictness dial: a larger window smears the coupling. One value, or a mapping by channel key or moment name. |
-| `max_uncertainty` | `0.2` | From the first gate whose relative uncertainty, after averaging, exceeds this, the transient is not judged: that is noise, not coupling. Asif et al.'s ``Δ_max``, 20%. A fraction. One value, or a mapping by channel key or moment name. |
-| `n_components` | `8` | Components kept in the reconstruction basis. A bigger basis trades recall for precision; eight was the best of 3-8 on a hand-edited VTEM survey. Too many and the basis learns the coupling as well as the decay. One value, or a mapping by channel key or moment name. |
+| `max_reconstruction_error` | `{}` | Per-channel overrides: a gate reconstructs when its error is below this many standard deviations of its assigned uncertainty. Asif et al.'s ``α``. Lower is stricter. |
+| `max_reconstruction_error_default` | `2.5` | The value for every channel not named in ``max_reconstruction_error``. 2.5 by default. |
+| `min_confidence` | `{}` | Per-channel overrides: a sounding whose smoothed confidence, the fraction of its gates that reconstruct, exceeds this keeps every gate. Asif et al.'s ``β_max``. Higher is stricter. A fraction, 0..1. |
+| `min_confidence_default` | `0.99` | The value for every channel not named in ``min_confidence``. 0.99 by default, calibrated on a hand-edited VTEM survey (Asif et al.'s airborne value was 0.86, their ground value 0.99). |
+| `cull_below_confidence` | `{}` | Per-channel overrides: below this smoothed confidence every gate of the sounding is culled; between it and ``min_confidence`` only gates within one standard deviation survive. A fraction, at most ``min_confidence``. |
+| `cull_below_confidence_default` | `None` | The value for every channel not named in ``cull_below_confidence``. ``0.80 × min_confidence`` if unset, as in Asif et al. |
+| `window` | `{}` | Per-channel overrides: the along-line length the data are averaged over before they are judged, in the survey's horizontal units (meters for a projected CRS). The confidence is averaged over twice this. Set by the sounding spacing, not a strictness dial: a larger window smears the coupling. |
+| `window_default` | `15.0` | The value for every channel not named in ``window``. 15 m by default — Asif et al. average 7 raw stacks, which is 15 m at a 10 Hz SkyTEM spacing of about 2.2 m. |
+| `max_uncertainty` | `{}` | Per-channel overrides: from the first gate whose relative uncertainty, after averaging, exceeds this, the transient is not judged — that is noise, not coupling. Asif et al.'s ``Δ_max``. A fraction. |
+| `max_uncertainty_default` | `0.2` | The value for every channel not named in ``max_uncertainty``. 20% by default. |
+| `n_components` | `{}` | Per-channel overrides: components kept in the reconstruction basis. A bigger basis trades recall for precision; too many and the basis learns the coupling as well as the decay. |
+| `n_components_default` | `8` | The value for every channel not named in ``n_components``. Eight by default — the best of 3-8 on a hand-edited VTEM survey. |
 | `confidence_column` | `'qs_coupling'` | Prefix of the per-sounding confidence column written for each channel, suffixed with the channel key (``qs_coupling_ch1``). The smoothed fraction of gates that reconstruct, 0..1; ``NaN`` where nothing could be judged. |
-| `start_gate` | `0` | Where the culling policy begins, 0-based, counted in each channel's own gates. One value, or a mapping by channel key or moment name. |
-| `spread_earlier` | `1` | Also cull this many gates before each hit. One value, or a mapping by channel key or moment name. |
-| `disable_tail` | `True` | Also cull everything after the earliest hit in that sounding. One value, or a mapping by channel key or moment name. |
+| `start_gate` | `{}` | Per-channel overrides for where the culling policy begins, 0-based, counted in each channel's own gates. |
+| `start_gate_default` | `0` | The starting gate for every channel not named in ``start_gate``. |
+| `spread_earlier` | `{}` | Per-channel overrides: also cull this many gates before each hit. |
+| `spread_earlier_default` | `1` | The spread for every channel not named in ``spread_earlier``. |
+| `disable_tail` | `{}` | Per-channel overrides: also cull everything after the earliest hit in that sounding. |
+| `disable_tail_default` | `True` | The tail policy for every channel not named in ``disable_tail``. |
 
 ### `cull_by_curvature`
 
 Disable data whose local curvature is implausible.
 
 ```python
-cull_by_curvature(max_curvature: float | dict[str, float] | None = None, min_curvature: float | dict[str, float] | None = None, start_gate: int | dict[str, int] = 0, spread_earlier: int | dict[str, int] = 0, disable_tail: bool | dict[str, bool] = False)
+cull_by_curvature(max_curvature: dict[str, float] = {}, max_curvature_default: float | None = None, min_curvature: dict[str, float] = {}, min_curvature_default: float | None = None, start_gate: dict[str, int] = {}, start_gate_default: int = 0, spread_earlier: dict[str, int] = {}, spread_earlier_default: int = 0, disable_tail: dict[str, bool] = {}, disable_tail_default: bool = False)
 ```
 
 | parameter | default | |
 |---|---|---|
-| `max_curvature` | `None` | Curvature above this is culled (filter_27). One value, or a mapping by channel key or moment name. |
-| `min_curvature` | `None` | Curvature below this is culled (filter_28). One value, or a mapping by channel key or moment name. |
-| `start_gate` | `0` | Where evaluation begins, 0-based, counted in each channel's own gates. One value, or a mapping by channel key or moment name. |
-| `spread_earlier` | `0` | Also disable this many gates before each hit. One value, or a mapping by channel key or moment name. |
-| `disable_tail` | `False` | Also disable everything after the earliest hit. One value, or a mapping by channel key or moment name. |
+| `max_curvature` | `{}` | Per-channel overrides: curvature above this is culled (filter_27). |
+| `max_curvature_default` | `None` | The upper bound for every channel not named in ``max_curvature``. |
+| `min_curvature` | `{}` | Per-channel overrides: curvature below this is culled (filter_28). |
+| `min_curvature_default` | `None` | The lower bound for every channel not named in ``min_curvature``. |
+| `start_gate` | `{}` | Per-channel overrides for where evaluation begins, 0-based, counted in each channel's own gates. |
+| `start_gate_default` | `0` | The starting gate for every channel not named in ``start_gate``. |
+| `spread_earlier` | `{}` | Per-channel overrides: also disable this many gates before each hit. |
+| `spread_earlier_default` | `0` | The spread for every channel not named in ``spread_earlier``. |
+| `disable_tail` | `{}` | Per-channel overrides: also disable everything after the earliest hit. |
+| `disable_tail_default` | `False` | The tail policy for every channel not named in ``disable_tail``. |
 
 ### `cull_by_misfit`
 
 Disable gates a previous inversion fit poorly, optionally only near mapped features.
 
 ```python
-cull_by_misfit(max_misfit: float, result: str | libaarhusxyz.xyz.XYZ | ymerflow_processing.dataset.Dataset | None = None, within: str | geopandas.geodataframe.GeoDataFrame | None = None, distance_first: float | dict[str, float] | None = None, distance_last: float | dict[str, float] | None = None, crs: str | None = None, start_gate: int = 0, spread_earlier: int = 0, disable_tail: bool = False)
+cull_by_misfit(max_misfit: float, result: pydantic.networks.AnyUrl | None = None, within: pydantic.networks.AnyUrl | None = None, distance_first: dict[str, float] = {}, distance_first_default: float | None = None, distance_last: dict[str, float] = {}, distance_last_default: float | None = None, crs: str | None = None, start_gate: int = 0, spread_earlier: int = 0, disable_tail: bool = False)
 ```
 
 | parameter | default | |
 |---|---|---|
 | `max_misfit` | `required` | Largest acceptable gatewise misfit, **in standard deviations**. Data missed by more than this is suspect. |
-| `result` | `None` | A previous inversion's or forward model's output. **Only needed when the dataset has no misfit column yet** — this reads the column first and computes one from the result only if there is none, writing it so nothing recomputes it. Running ``compute_misfit`` beforehand makes this an ordinary filter thresholding a column, which is what ``01`` asks for. |
-| `within` | `None` | Restrict the cull to soundings within ``distance_first`` / ``distance_last`` of these features. Poorly fit **and** near a feature is more selective than either alone (``01``): a poor fit away from anything mapped may be geology a 1D model cannot represent, and removing it removes the evidence that the model was wrong. |
-| `distance_first` | `None` | Exclusion distance at the first gate, in the survey's CRS units, when ``within`` is given. Per channel key or moment name, or one value. |
-| `distance_last` | `None` | The same at the last gate. Constant if unset. |
+| `result` | `None` | A URL or path to a previous inversion's or forward model's output. **Only needed when the dataset has no misfit column yet** — this reads the column first and computes one from the result only if there is none, writing it so nothing recomputes it. Running ``compute_misfit`` beforehand makes this an ordinary filter thresholding a column, which is what ``01`` asks for. A Python caller may pass a loaded ``XYZ`` or ``Dataset`` instead. |
+| `within` | `None` | A URL or path to vector geometry: restrict the cull to soundings within ``distance_first`` / ``distance_last`` of these features. Poorly fit **and** near a feature is more selective than either alone (``01``): a poor fit away from anything mapped may be geology a 1D model cannot represent, and removing it removes the evidence that the model was wrong. A Python caller may pass a loaded ``GeoDataFrame`` instead. |
+| `distance_first` | `{}` | Per-channel overrides for the exclusion distance at the first gate, in the survey's CRS units, when ``within`` is given. |
+| `distance_first_default` | `None` | The exclusion distance at the first gate for every channel not named in ``distance_first``. |
+| `distance_last` | `{}` | Per-channel overrides for the exclusion distance at the last gate. |
+| `distance_last_default` | `None` | The exclusion distance at the last gate for every channel not named in ``distance_last``. Constant (equal to the first) if unset. |
 | `crs` | `None` | The survey's CRS, if the dataset does not carry one. |
 | `start_gate` | `0` | Where evaluation begins, 0-based. |
 | `spread_earlier` | `0` | Also disable this many gates before each hit. |
@@ -301,45 +320,56 @@ cull_by_misfit(max_misfit: float, result: str | libaarhusxyz.xyz.XYZ | ymerflow_
 Disable data whose local decay rate is implausible.
 
 ```python
-cull_by_slope(shallowest: float | dict[str, float] | None = None, steepest: float | dict[str, float] | None = None, start_gate: int | dict[str, int] = 0, spread_earlier: int | dict[str, int] = 0, disable_tail: bool | dict[str, bool] = False)
+cull_by_slope(shallowest: dict[str, float] = {}, shallowest_default: float | None = None, steepest: dict[str, float] = {}, steepest_default: float | None = None, start_gate: dict[str, int] = {}, start_gate_default: int = 0, spread_earlier: dict[str, int] = {}, spread_earlier_default: int = 0, disable_tail: dict[str, bool] = {}, disable_tail_default: bool = False)
 ```
 
 | parameter | default | |
 |---|---|---|
-| `shallowest` | `None` | Slopes above this — closer to flat — are culled (filter_25). Signed and negative for a decay. One value, or a mapping by channel key or moment name. |
-| `steepest` | `None` | Slopes below this — falling faster — are culled (filter_26). One value, or a mapping by channel key or moment name. |
-| `start_gate` | `0` | Where evaluation begins, 0-based, counted in each channel's own gates. One value, or a mapping by channel key or moment name. |
-| `spread_earlier` | `0` | Also disable this many gates before each hit. One value, or a mapping by channel key or moment name. |
-| `disable_tail` | `False` | Also disable everything after the earliest hit. One value, or a mapping by channel key or moment name. |
+| `shallowest` | `{}` | Per-channel overrides: slopes above this — closer to flat — are culled (filter_25). Signed and negative for a decay. |
+| `shallowest_default` | `None` | The shallow bound for every channel not named in ``shallowest``. |
+| `steepest` | `{}` | Per-channel overrides: slopes below this — falling faster — are culled (filter_26). |
+| `steepest_default` | `None` | The steep bound for every channel not named in ``steepest``. |
+| `start_gate` | `{}` | Per-channel overrides for where evaluation begins, 0-based, counted in each channel's own gates. |
+| `start_gate_default` | `0` | The starting gate for every channel not named in ``start_gate``. |
+| `spread_earlier` | `{}` | Per-channel overrides: also disable this many gates before each hit. |
+| `spread_earlier_default` | `0` | The spread for every channel not named in ``spread_earlier``. |
+| `disable_tail` | `{}` | Per-channel overrides: also disable everything after the earliest hit. |
+| `disable_tail_default` | `False` | The tail policy for every channel not named in ``disable_tail``. |
 
 ### `cull_by_uncertainty`
 
 Disable gates whose relative uncertainty exceeds ``max_uncertainty``.
 
 ```python
-cull_by_uncertainty(max_uncertainty: float | dict[str, float], start_gate: int | dict[str, int] = 0, spread_earlier: int | dict[str, int] = 0, disable_tail: bool | dict[str, bool] = False)
+cull_by_uncertainty(max_uncertainty: dict[str, float] = {}, max_uncertainty_default: float | None = None, start_gate: dict[str, int] = {}, start_gate_default: int = 0, spread_earlier: dict[str, int] = {}, spread_earlier_default: int = 0, disable_tail: dict[str, bool] = {}, disable_tail_default: bool = False)
 ```
 
 | parameter | default | |
 |---|---|---|
-| `max_uncertainty` | `required` | Largest relative uncertainty to keep, as a fraction — ``0.15`` is fifteen percent. Inclusive: a point exactly at the limit is kept. **No default:** what is tolerable depends on the inversion. One value, or a mapping by channel key or moment name. |
-| `start_gate` | `0` | Where evaluation begins, 0-based, counted in each channel's own gates. One value, or a mapping by channel key or moment name. |
-| `spread_earlier` | `0` | Also disable this many gates before each hit. One value, or a mapping by channel key or moment name. |
-| `disable_tail` | `False` | Also disable everything after the earliest hit in that sounding. One value, or a mapping by channel key or moment name. |
+| `max_uncertainty` | `{}` | Per-channel overrides: largest relative uncertainty to keep, as a fraction — ``0.15`` is fifteen percent. Inclusive: a point exactly at the limit is kept. |
+| `max_uncertainty_default` | `None` | The limit for every channel not named in ``max_uncertainty``. **No house default:** what is tolerable depends on the inversion, so one of the mapping or this must be given. |
+| `start_gate` | `{}` | Per-channel overrides for where evaluation begins, 0-based, counted in each channel's own gates. |
+| `start_gate_default` | `0` | The starting gate for every channel not named in ``start_gate``. |
+| `spread_earlier` | `{}` | Per-channel overrides: also disable this many gates before each hit. |
+| `spread_earlier_default` | `0` | The spread for every channel not named in ``spread_earlier``. |
+| `disable_tail` | `{}` | Per-channel overrides: also disable everything after the earliest hit. |
+| `disable_tail_default` | `False` | The tail policy for every channel not named in ``disable_tail``. |
 
 ### `cull_near_infrastructure`
 
 Disable gates whose sounding lies within an exclusion distance of a mapped feature.
 
 ```python
-cull_near_infrastructure(infrastructure: str | geopandas.geodataframe.GeoDataFrame, distance_first: float | dict[str, float], distance_last: float | dict[str, float] | None = None, crs: str | None = None, start_gate: int = 0, spread_earlier: int = 0, disable_tail: bool = False)
+cull_near_infrastructure(infrastructure: pydantic.networks.AnyUrl, distance_first: dict[str, float] = {}, distance_first_default: float | None = None, distance_last: dict[str, float] = {}, distance_last_default: float | None = None, crs: str | None = None, start_gate: int = 0, spread_earlier: int = 0, disable_tail: bool = False)
 ```
 
 | parameter | default | |
 |---|---|---|
-| `infrastructure` | `required` | Vector geometry of the features to stay clear of — powerlines, fences, pipelines — or a path geopandas can read. |
-| `distance_first` | `required` | Exclusion distance at the first gate, in the survey's CRS units. Per channel key or moment name, or one value for all. |
-| `distance_last` | `None` | The same at the last gate; interpolated in log time between the two. Constant if unset. |
+| `infrastructure` | `required` | A URL or path to vector geometry of the features to stay clear of — powerlines, fences, pipelines — in any format geopandas reads. A Python caller may pass an already-loaded ``GeoDataFrame`` instead. |
+| `distance_first` | `{}` | Per-channel overrides for the exclusion distance at the first gate, in the survey's CRS units, by channel key or moment name. |
+| `distance_first_default` | `None` | The exclusion distance at the first gate for every channel not named in ``distance_first``. |
+| `distance_last` | `{}` | Per-channel overrides for the exclusion distance at the last gate; interpolated in log time between first and last. |
+| `distance_last_default` | `None` | The exclusion distance at the last gate for every channel not named in ``distance_last``. Constant (equal to the first) if unset. |
 | `crs` | `None` | The survey's CRS, if the dataset does not carry one. |
 | `start_gate` | `0` | Where evaluation begins, 0-based. |
 | `spread_earlier` | `0` | Also disable this many gates before each hit. |
@@ -350,14 +380,17 @@ cull_near_infrastructure(infrastructure: str | geopandas.geodataframe.GeoDataFra
 Disable gates whose measured value is negative.
 
 ```python
-cull_negatives(start_gate: int | dict[str, int] = 0, spread_earlier: int | dict[str, int] = 0, disable_tail: bool | dict[str, bool] = False)
+cull_negatives(start_gate: dict[str, int] = {}, start_gate_default: int = 0, spread_earlier: dict[str, int] = {}, spread_earlier_default: int = 0, disable_tail: dict[str, bool] = {}, disable_tail_default: bool = False)
 ```
 
 | parameter | default | |
 |---|---|---|
-| `start_gate` | `0` | Where evaluation begins, 0-based, counted in each channel's own gates. Early gates sit in the transmitter turn-off and legitimately change sign there. One value, or a mapping by channel key or moment name. |
-| `spread_earlier` | `0` | Also disable this many gates before each negative — the contamination precedes its visible onset. One value, or a mapping by channel key or moment name. |
-| `disable_tail` | `False` | Also disable everything after the earliest negative in that sounding, since a transient does not recover. One value, or a mapping by channel key or moment name. |
+| `start_gate` | `{}` | Per-channel overrides for where evaluation begins, 0-based, counted in each channel's own gates. Early gates sit in the transmitter turn-off and legitimately change sign there. |
+| `start_gate_default` | `0` | The starting gate for every channel not named in ``start_gate``. |
+| `spread_earlier` | `{}` | Per-channel overrides: also disable this many gates before each negative — the contamination precedes its visible onset. |
+| `spread_earlier_default` | `0` | The spread for every channel not named in ``spread_earlier``. |
+| `disable_tail` | `{}` | Per-channel overrides: also disable everything after the earliest negative in that sounding, since a transient does not recover. |
+| `disable_tail_default` | `False` | The tail policy for every channel not named in ``disable_tail``. |
 
 ### `save_intermediate_and_apply_diff`
 
@@ -377,12 +410,12 @@ save_intermediate_and_apply_diff(name: str, diff: pydantic.networks.AnyUrl = Non
 Set named gates in the mask, either direction, per channel.
 
 ```python
-set_inuse_gates(enable_gates: int | str | list[int | str] | dict | None = None, disable_gates: int | str | list[int | str] | dict | None = None)
+set_inuse_gates(enable_gates: str = None, disable_gates: str = None)
 ```
 
 | parameter | default | |
 |---|---|---|
-| `enable_gates` | `None` | Gates to turn back on, per channel key or moment name (``{"ch1": "0-5"}``), or one nomination for every channel. |
+| `enable_gates` | `None` | Gates to turn back on, as the one-string DSL (see :func:`parse_gate_dsl`): bare values apply to every channel, a ``channel:`` prefix to one. ``"0-5"`` turns on the first six gates of every channel; ``"ch1: 0-5, ch2: 3"`` names each. Indices are 0-based. A Python caller may still pass an ``int``, a ``list`` or a per-channel ``dict``. |
 | `disable_gates` | `None` | Gates to turn off, in the same forms. |
 
 ## averaging
@@ -392,21 +425,27 @@ set_inuse_gates(enable_gates: int | str | list[int | str] | dict | None = None, 
 Average each sounding with its along-line neighbours.
 
 ```python
-average_along_line(width_first: int | dict[str, int], width_last: int | dict[str, int] | None = None, method: str = 'hann', min_valid_fraction: float | dict[str, float] = 0.5, decimate_to: float | None = None, line_column: str | None = None, stash: bool = True, alpha: float | dict[str, float] = 0.1, max_weight_factor: float | dict[str, float] = 10.0, independent_fraction: float | dict[str, float] = 0.0)
+average_along_line(width_first: dict[str, int] = {}, width_first_default: int | None = None, width_last: dict[str, int] = {}, width_last_default: int | None = None, method: str = 'hann', min_valid_fraction: dict[str, float] = {}, min_valid_fraction_default: float | None = 0.5, decimate_to: float | None = None, line_column: str | None = None, stash: bool = True, alpha: dict[str, float] = {}, alpha_default: float | None = 0.1, max_weight_factor: dict[str, float] = {}, max_weight_factor_default: float | None = 10.0, independent_fraction: dict[str, float] = {}, independent_fraction_default: float | None = 0.0)
 ```
 
 | parameter | default | |
 |---|---|---|
-| `width_first` | `required` | Window width in soundings at the first gate in use. One value, or a mapping by channel key or moment name. |
-| `width_last` | `None` | Width at the last gate in use, in the same forms. Equal to ``width_first`` if unset, giving a constant window. |
+| `width_first` | `{}` | Per-channel overrides: window width in soundings at the first gate in use. |
+| `width_first_default` | `None` | The width for every channel not named in ``width_first``. |
+| `width_last` | `{}` | Per-channel overrides: width at the last gate in use. |
+| `width_last_default` | `None` | The width for every channel not named in ``width_last``. Equal to ``width_first`` when neither is given, for a constant window. |
 | `method` | `'hann'` | ``hann`` (default), ``gaussian``, ``boxcar`` or ``robust_stack``. ``robust_stack`` is an alpha-trimmed, weight-capped inverse-variance mean whose error is the window's total spread, with odd widths; see the module docstring. ``hybrid`` is accepted as its earlier name. ``boxcar`` is a flat kernel kept for reproducing a previous run. |
-| `min_valid_fraction` | `0.5` | For the tapered methods, the **effective** sample size a window must reach, as a fraction of its width. For ``robust_stack``, the **count** of valid neighbours, ``max(2, ceil(fraction × width))``. One value, or a mapping by channel key or moment name. |
+| `min_valid_fraction` | `{}` | Per-channel overrides. For the tapered methods, the **effective** sample size a window must reach, as a fraction of its width. For ``robust_stack``, the **count** of valid neighbours, ``max(2, ceil( fraction × width))``. |
+| `min_valid_fraction_default` | `0.5` | The value for every channel not named in ``min_valid_fraction``. 0.5 by default. |
 | `decimate_to` | `None` | Keep only soundings this far apart along the line, in CRS units. Drops soundings, changing the dataset's extent. |
 | `line_column` | `None` | Which column identifies the line. Discovered if unset. |
 | `stash` | `True` | Keep the unaveraged values and uncertainties alongside. |
-| `alpha` | `0.1` | ``robust_stack`` only: the fraction trimmed from each end of the sorted values in a window. One value, or a mapping by channel key or moment name. |
-| `max_weight_factor` | `10.0` | ``robust_stack`` only: the cap on any weight, as a multiple of the window's median weight. One value, or a mapping by channel key or moment name. |
-| `independent_fraction` | `0.0` | ``robust_stack`` only, 0 to 1: how independent neighbouring soundings are. The error variance is divided by ``max(1, fraction × n)``. 0 keeps the window's total spread as the error; 1 is the standard error of the mean for fully independent soundings. One value, or a mapping by channel key or moment name. |
+| `alpha` | `{}` | ``robust_stack`` only, per-channel overrides: the fraction trimmed from each end of the sorted values in a window. |
+| `alpha_default` | `0.1` | The value for every channel not named in ``alpha``. 0.1 by default. |
+| `max_weight_factor` | `{}` | ``robust_stack`` only, per-channel overrides: the cap on any weight, as a multiple of the window's median weight. |
+| `max_weight_factor_default` | `10.0` | The value for every channel not named in ``max_weight_factor``. 10.0 by default. |
+| `independent_fraction` | `{}` | ``robust_stack`` only, per-channel overrides, 0 to 1: how independent neighbouring soundings are. The error variance is divided by ``max(1, fraction × n)``. 0 keeps the window's total spread as the error; 1 is the standard error of the mean for fully independent soundings. |
+| `independent_fraction_default` | `0.0` | The value for every channel not named in ``independent_fraction``. 0.0 by default. |
 
 ## housekeeping
 
@@ -441,7 +480,7 @@ copy_attribute(source: str, destination: str)
 Write the dataset's per-sounding attributes out as vector geometry.
 
 ```python
-export_vector(path: str, crs: str, source_crs: str | None = None, columns: list[str] | None = None, lines: bool = True, unclassified: str = 'Unclassified', format: str | None = None)
+export_vector(path: str, crs: str, source_crs: str | None = None, columns: list[str] | None = None, lines: bool = True, unclassified: str = 'Unclassified', format: Optional[Literal['gpkg', 'geojson']] = None)
 ```
 
 | parameter | default | |

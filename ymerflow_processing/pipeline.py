@@ -24,6 +24,7 @@ import importlib.resources
 import inspect
 import logging
 import sys
+import typing
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
@@ -141,6 +142,19 @@ def category(function) -> str | None:
 #: it is called. Supplied by the runner, never by the document, so it is not a
 #: pipeline parameter and the generated reference and forms leave it out.
 SINK = "sink"
+
+#: A parameter the runner supplies and the document must not: annotating one with
+#: this keeps it out of the generated form (swaggerspect drops any field whose
+#: schema carries ``hide``) while leaving it a real parameter the runner still
+#: fills in. ``sink`` is the one such parameter today; see :data:`SINK`.
+RunnerSupplied = typing.Annotated[typing.Callable, {"json_schema": {"hide": True}}]
+
+#: The first positional of every registered step — the data object the process
+#: injects, never a form field. Annotating it ``Injected[Dataset]`` keeps it out
+#: of the generated form the same way :data:`RunnerSupplied` does, so the form
+#: falls out of the declaration rather than a name-match pop in the schema build.
+_Injected = typing.TypeVar("_Injected")
+Injected = typing.Annotated[_Injected, {"json_schema": {"hide": True}}]
 
 #: Names a save point cannot take, because they name the pipeline's final output.
 RESERVED_SAVE_POINT_NAMES = ("output", "processed_data")

@@ -3,14 +3,17 @@
 On a dual-moment survey the high moment is far cleaner than the low one at the
 same gate times, so one threshold, window or starting gate cannot serve both,
 and each moment is treated as independently as the steps allow. Every parameter
-that acts per channel takes one value for every channel, as before, or a
-mapping by channel key or moment name, resolved by
-``Dataset.settings_per_channel``. The tests here run one fixture through every
-such step: a scalar and a mapping saying the same thing agree exactly, each
-moment may have its own value, and a mapping that names a moment the data
-lacks, or leaves one out, is refused before anything is written.
+that acts per channel is split in two: ``foo`` a mapping of per-channel
+overrides by channel key or moment name, and ``foo_default`` the value every
+channel the mapping does not name takes, folded back together by
+``Dataset.with_default`` and resolved by ``Dataset.settings_per_channel``. The
+tests here run one fixture through every such step: a scalar default and a
+mapping naming every moment agree exactly, each moment may have its own value, a
+partial mapping takes ``foo_default`` for the moments it omits, and a mapping
+that names a moment the data lacks is refused before anything is written.
 """
 
+import inspect
 import json
 
 import numpy as np
@@ -205,8 +208,10 @@ def test_each_channel_s_outcome_records_what_it_got():
 
     assert own["min_confidence"] == 0.95 and own["start_gate"] == 4
     assert own["cull_below_confidence"] == pytest.approx(FUZZY_FLOOR * 0.95)
-    assert report.distributions["thresholds"]["min_confidence"] == {"LM": 0.9, "HM": 0.95}
-    assert report.distributions["policy"]["start_gate"] == {"LM": 2, "HM": 4}
+    # The top-level record holds each setting resolved to every channel by key,
+    # the form with_default produces from the overrides mapping.
+    assert report.distributions["thresholds"]["min_confidence"] == {"ch1": 0.9, "ch2": 0.95}
+    assert report.distributions["policy"]["start_gate"] == {"ch1": 2, "ch2": 4}
     json.dumps(report.to_dict(), default=str)
 
 
@@ -219,9 +224,25 @@ def test_a_value_for_a_moment_the_data_lacks_is_refused(step, kw, name):
 
 
 @pytest.mark.parametrize("step, kw, name", PER_CHANNEL)
-def test_a_mapping_must_name_every_moment_and_nothing_is_written_first(step, kw, name):
-    """A moment the mapping is silent about would otherwise be treated with
-    some default, or not at all, without a word."""
+def test_a_partial_mapping_takes_the_default_for_moments_it_omits(step, kw, name):
+    """A mapping need not name every moment: the ones it omits take foo_default.
+    Naming HM and defaulting the rest to the same value is the scalar twice."""
+    if kw[name] is None:
+        pytest.skip(f"{name}'s fixture value is None; a mapping of it says nothing")
+    scalar, _ = step(delivery(), **kw)
+    partial, _ = step(delivery(), **{**kw, name: {"HM": kw[name]},
+                                     f"{name}_default": kw[name]})
+    assert_same(partial, scalar)
+
+
+@pytest.mark.parametrize("step, kw, name", PER_CHANNEL)
+def test_a_partial_mapping_without_a_house_default_is_refused(step, kw, name):
+    """Where a setting has no house default, a mapping that omits a moment and
+    gives no foo_default cannot quietly leave it unset — it is refused before
+    anything is written. Where there is a house default, the omitted moment
+    takes it instead (the test above), so there is nothing to refuse."""
+    if inspect.signature(step).parameters[f"{name}_default"].default is not None:
+        pytest.skip(f"{name} has a house default; a partial mapping fills from it")
     dataset = delivery()
     with pytest.raises(ValueError, match=f"{name} names some channels but not"):
         step(dataset, **{**kw, name: {"HM": kw[name]}})

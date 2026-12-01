@@ -88,8 +88,9 @@ import logging
 import numpy as np
 import pandas as pd
 
+from ..dataset import Dataset
 from ..distribution import summarize
-from ..pipeline import OPTIONAL, UNJUDGED, StepReport
+from ..pipeline import OPTIONAL, UNJUDGED, Injected, StepReport
 from . import aggregate
 from .thresholds import (
     ASCENDING, GOOD, MARGINAL, OUT_OF_SPEC, classify, describe, is_tier,
@@ -185,7 +186,7 @@ def local_excess(values, groups, window: int = 101):
 
 
 def powerline_noise(
-    dataset,
+    dataset: Injected[Dataset],
     good_max: float | None = None,
     marginal_max: float | None = None,
     window: int = 101,

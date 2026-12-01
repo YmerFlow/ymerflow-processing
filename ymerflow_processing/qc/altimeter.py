@@ -48,8 +48,9 @@ import logging
 
 import numpy as np
 
+from ..dataset import Dataset
 from ..distribution import summarize
-from ..pipeline import StepReport
+from ..pipeline import Injected, StepReport
 from . import aggregate
 from .thresholds import (
     ASCENDING, GOOD, MARGINAL, OUT_OF_SPEC, classify, describe, is_tier,
@@ -62,7 +63,7 @@ STEP = "altimeter_agreement"
 
 
 def altimeter_agreement(
-    dataset,
+    dataset: Injected[Dataset],
     columns: list[str],
     good_max: float,
     marginal_max: float,

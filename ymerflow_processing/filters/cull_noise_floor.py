@@ -46,9 +46,10 @@ import logging
 
 import numpy as np
 
+from ..dataset import Dataset
 from ..mask import apply_policy, cull, in_use, mark_step
 from .noise import gate_factor, recorded, scalefactor
-from ..pipeline import StepReport
+from ..pipeline import Injected, StepReport
 
 log = logging.getLogger(__name__)
 
@@ -60,7 +61,7 @@ STEP = "cull_below_noise_floor"
 STEP_CODE = 29
 
 
-def cull_below_noise_floor(dataset, margin: float = 1.0, start_gate: int = 0,
+def cull_below_noise_floor(dataset: Injected[Dataset], margin: float = 1.0, start_gate: int = 0,
                            spread_earlier: int = 0, disable_tail: bool = False):
     """Disable gates at or below the dataset's noise floor.
 

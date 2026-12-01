@@ -36,8 +36,10 @@ downstream to be squared by something.
 
 Gate ranges use filter_21's idiom
 ---------------------------------
-A single index, a list, or a ``"first-last"`` range, inclusive — the same forms
-``set_inuse_gates`` takes, so the idiom is learned once and works everywhere (R7).
+A single index or an inclusive ``"first-last"`` range, several comma-separated
+and each optionally ``channel:``-prefixed — the same one-string DSL
+``set_inuse_gates`` takes, so the idiom is learned once and works everywhere
+(R7).
 """
 
 import logging
@@ -45,9 +47,10 @@ import logging
 import numpy as np
 import pandas as pd
 
-from .inuse_gates import parse_gates
+from .inuse_gates import parse_gates, resolve_nominations
+from ..dataset import Dataset
 from ..distribution import summarize
-from ..pipeline import StepReport
+from ..pipeline import Injected, StepReport
 
 log = logging.getLogger(__name__)
 
@@ -56,21 +59,28 @@ CATEGORY = "noise"
 STEP = "inflate_uncertainty"
 
 
-def inflate_uncertainty(dataset, fraction: float | dict[str, float],
-                        gates: int | str | list[int | str] | dict | None = None):
+def inflate_uncertainty(dataset: Injected[Dataset],
+                        fraction: dict[str, float] = {}, fraction_default: float | None = None,
+                        gates: str = None):
     """Add ``fraction`` to the uncertainty of the nominated gates.
 
     Parameters
     ----------
     dataset : Dataset
         The dataset whose uncertainty arrays are increased.
-    fraction : float | dict
-        How much to add, as a fraction — ``0.02`` is two percentage points.
-        Negative reduces. Per channel key or moment name (``{"ch1": 0.02}``),
-        or one value for every channel.
-    gates : int | str | list | dict | None
-        Which gates, per channel or one nomination for all. A single index, a
-        list, or an inclusive ``"first-last"`` range. Every gate if unset.
+    fraction : dict
+        Per-channel overrides: how much to add, as a fraction — ``0.02`` is two
+        percentage points, negative reduces — by channel key or moment name
+        (``{"ch1": 0.02}``).
+    fraction_default : float | None
+        The amount for every channel not named in ``fraction``.
+    gates : str
+        Which gates, as the one-string DSL (see
+        :func:`~ymerflow_processing.filters.inuse_gates.parse_gate_dsl`): a
+        single index, an inclusive ``first-last`` range, or several
+        comma-separated, each bare (every channel) or ``channel:``-prefixed.
+        Every gate if unset. A Python caller may still pass an ``int``, a
+        ``list`` or a per-channel ``dict``.
 
     Returns
     -------
@@ -81,6 +91,7 @@ def inflate_uncertainty(dataset, fraction: float | dict[str, float],
     frame = dataset.flightlines
     report.soundings_total = 0 if frame is None else len(frame)
 
+    fraction = dataset.with_default(fraction, fraction_default)
     if fraction is None:
         raise ValueError(
             "inflate_uncertainty needs a fraction. With none it would do "
@@ -92,7 +103,7 @@ def inflate_uncertainty(dataset, fraction: float | dict[str, float],
         return dataset, report
 
     amounts = dataset.resolve_per_channel(fraction)
-    ranges = dataset.resolve_per_channel(gates) if gates is not None else {}
+    ranges = resolve_nominations(dataset, gates)
 
     per_channel, missing = {}, []
     for channel in channels:

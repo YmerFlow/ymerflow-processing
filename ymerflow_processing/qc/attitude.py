@@ -70,9 +70,9 @@ import logging
 import numpy as np
 import pandas as pd
 
-from ..dataset import PITCH_COLUMNS, ROLL_COLUMNS, find_column, stash_key
+from ..dataset import Dataset, PITCH_COLUMNS, ROLL_COLUMNS, find_column, stash_key
 from ..distribution import summarize
-from ..pipeline import MISSING, StepReport
+from ..pipeline import MISSING, Injected, StepReport
 from . import aggregate
 from .thresholds import (
     CENTERED, GOOD, MARGINAL, OUT_OF_SPEC, classify, describe, is_tier,
@@ -119,7 +119,7 @@ def _looks_zeroed(values) -> bool:
 
 
 def system_attitude(
-    dataset,
+    dataset: Injected[Dataset],
     good: float,
     marginal: float,
     pitch_column: str | None = None,

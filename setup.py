@@ -9,7 +9,11 @@ setup(
     # 02's first lever: "load a standard chain and adjust it" only works if
     # the chains install with the package.
     package_data={"ymerflow_processing": ["pipelines/*.yaml"]},
-    python_requires=">=3.10",
+    # 3.11, not 3.10: a per-step form titles a union branch by annotating the
+    # branch with a plain dict, and on 3.10 a union hashes its members, so an
+    # Annotated carrying a dict raises at construction. The runtime image is
+    # already 3.11-slim and the platform requires 3.11, so this costs nothing.
+    python_requires=">=3.11",
     install_requires=[
         # MIT — the survey data model.
         #

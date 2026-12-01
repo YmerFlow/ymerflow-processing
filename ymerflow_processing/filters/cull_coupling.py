@@ -55,9 +55,10 @@ import numpy as np
 from ..coupling import table
 from ..coupling.reconstruct import PCAReconstructor
 from ..coupling.reconstruction import FUZZY_FLOOR, detect, positions
+from ..dataset import Dataset
 from ..distribution import summarize
 from ..mask import apply_policy, check_policy, mark_step
-from ..pipeline import StepReport
+from ..pipeline import Injected, StepReport
 
 log = logging.getLogger(__name__)
 
@@ -99,24 +100,25 @@ def _applied(own: dict) -> dict:
             "n_components": int(own["n_components"])}
 
 
-def cull_by_coupling(dataset, action: str = "flag",
-                     max_reconstruction_error: float | dict[str, float] = 2.5,
-                     min_confidence: float | dict[str, float] = 0.99,
-                     cull_below_confidence: float | dict[str, float] | None = None,
-                     window: float | dict[str, float] = 15.0,
-                     max_uncertainty: float | dict[str, float] = 0.2,
-                     n_components: int | dict[str, int] = 8,
+def cull_by_coupling(dataset: Injected[Dataset], action: str = "flag",
+                     max_reconstruction_error: dict[str, float] = {}, max_reconstruction_error_default: float | None = 2.5,
+                     min_confidence: dict[str, float] = {}, min_confidence_default: float | None = 0.99,
+                     cull_below_confidence: dict[str, float] = {}, cull_below_confidence_default: float | None = None,
+                     window: dict[str, float] = {}, window_default: float | None = 15.0,
+                     max_uncertainty: dict[str, float] = {}, max_uncertainty_default: float | None = 0.2,
+                     n_components: dict[str, int] = {}, n_components_default: int | None = 8,
                      confidence_column: str = "qs_coupling",
-                     start_gate: int | dict[str, int] = 0,
-                     spread_earlier: int | dict[str, int] = 1,
-                     disable_tail: bool | dict[str, bool] = True):
+                     start_gate: dict[str, int] = {}, start_gate_default: int = 0,
+                     spread_earlier: dict[str, int] = {}, spread_earlier_default: int = 1,
+                     disable_tail: dict[str, bool] = {}, disable_tail_default: bool = True):
     """Mark, and optionally cull, gates the survey's basis cannot reproduce.
 
-    The basis is fitted per channel and each channel is judged against its
-    own, so every threshold and policy parameter is per channel too: one value
-    for every channel, or a mapping by channel key or moment name
-    (``{"LM": 0.86, "HM": 0.99}``) naming every channel. ``action`` and
-    ``confidence_column`` describe the step and stay one value.
+    The basis is fitted per channel and each channel is judged against its own,
+    so every threshold and policy parameter is per channel too. Each is split in
+    two: ``foo`` a mapping of per-channel overrides by channel key or moment name
+    (``{"LM": 0.86, "HM": 0.99}``), and ``foo_default`` the value every channel
+    the mapping does not name takes. ``action`` and ``confidence_column``
+    describe the step and stay one value.
 
     Parameters
     ----------
@@ -126,54 +128,71 @@ def cull_by_coupling(dataset, action: str = "flag",
     action : str
         ``flag`` writes the coupling table and confidence only; ``cull`` also
         applies the table to the mask.
-    max_reconstruction_error : float | dict
-        A gate reconstructs when its error is below this many standard
-        deviations of its assigned uncertainty. Asif et al.'s ``α``, 2.5.
-        Lower is stricter. One value, or a mapping by channel key or moment
-        name.
-    min_confidence : float | dict
-        A sounding whose smoothed confidence, the fraction of its gates that
-        reconstruct, exceeds this keeps every gate. Asif et al.'s ``β_max``;
-        0.99 calibrated on a hand-edited VTEM survey (their airborne value was
-        0.86, their ground value 0.99). Higher is stricter. A fraction, 0..1.
-        One value, or a mapping by channel key or moment name.
-    cull_below_confidence : float | dict | None
-        Below this smoothed confidence every gate of the sounding is culled;
-        between it and ``min_confidence`` only gates within one standard
-        deviation survive. ``0.80 × min_confidence`` if unset, as in Asif et al.
-        A fraction, at most ``min_confidence``. One value, or a mapping by
-        channel key or moment name.
-    window : float | dict
-        The along-line length the data are averaged over before they are
-        judged, in the survey's horizontal units (meters for a projected CRS).
-        The confidence is averaged over twice this. Asif et al. average 7 raw
-        stacks; 15 m is that at a 10 Hz SkyTEM spacing of about 2.2 m. Set by
-        the sounding spacing, not a strictness dial: a larger window smears
-        the coupling. One value, or a mapping by channel key or moment name.
-    max_uncertainty : float | dict
-        From the first gate whose relative uncertainty, after averaging,
-        exceeds this, the transient is not judged: that is noise, not coupling.
-        Asif et al.'s ``Δ_max``, 20%. A fraction. One value, or a mapping by
-        channel key or moment name.
-    n_components : int | dict
-        Components kept in the reconstruction basis. A bigger basis trades
-        recall for precision; eight was the best of 3-8 on a hand-edited VTEM
-        survey. Too many and the basis learns the coupling as well as the
-        decay. One value, or a mapping by channel key or moment name.
+    max_reconstruction_error : dict
+        Per-channel overrides: a gate reconstructs when its error is below this
+        many standard deviations of its assigned uncertainty. Asif et al.'s
+        ``α``. Lower is stricter.
+    max_reconstruction_error_default : float | None
+        The value for every channel not named in ``max_reconstruction_error``.
+        2.5 by default.
+    min_confidence : dict
+        Per-channel overrides: a sounding whose smoothed confidence, the
+        fraction of its gates that reconstruct, exceeds this keeps every gate.
+        Asif et al.'s ``β_max``. Higher is stricter. A fraction, 0..1.
+    min_confidence_default : float | None
+        The value for every channel not named in ``min_confidence``. 0.99 by
+        default, calibrated on a hand-edited VTEM survey (Asif et al.'s airborne
+        value was 0.86, their ground value 0.99).
+    cull_below_confidence : dict
+        Per-channel overrides: below this smoothed confidence every gate of the
+        sounding is culled; between it and ``min_confidence`` only gates within
+        one standard deviation survive. A fraction, at most ``min_confidence``.
+    cull_below_confidence_default : float | None
+        The value for every channel not named in ``cull_below_confidence``.
+        ``0.80 × min_confidence`` if unset, as in Asif et al.
+    window : dict
+        Per-channel overrides: the along-line length the data are averaged over
+        before they are judged, in the survey's horizontal units (meters for a
+        projected CRS). The confidence is averaged over twice this. Set by the
+        sounding spacing, not a strictness dial: a larger window smears the
+        coupling.
+    window_default : float | None
+        The value for every channel not named in ``window``. 15 m by default —
+        Asif et al. average 7 raw stacks, which is 15 m at a 10 Hz SkyTEM
+        spacing of about 2.2 m.
+    max_uncertainty : dict
+        Per-channel overrides: from the first gate whose relative uncertainty,
+        after averaging, exceeds this, the transient is not judged — that is
+        noise, not coupling. Asif et al.'s ``Δ_max``. A fraction.
+    max_uncertainty_default : float | None
+        The value for every channel not named in ``max_uncertainty``. 20% by
+        default.
+    n_components : dict
+        Per-channel overrides: components kept in the reconstruction basis. A
+        bigger basis trades recall for precision; too many and the basis learns
+        the coupling as well as the decay.
+    n_components_default : int | None
+        The value for every channel not named in ``n_components``. Eight by
+        default — the best of 3-8 on a hand-edited VTEM survey.
     confidence_column : str
         Prefix of the per-sounding confidence column written for each channel,
         suffixed with the channel key (``qs_coupling_ch1``). The smoothed
         fraction of gates that reconstruct, 0..1; ``NaN`` where nothing could
         be judged.
-    start_gate : int | dict
-        Where the culling policy begins, 0-based, counted in each channel's
-        own gates. One value, or a mapping by channel key or moment name.
-    spread_earlier : int | dict
-        Also cull this many gates before each hit. One value, or a mapping by
-        channel key or moment name.
-    disable_tail : bool | dict
-        Also cull everything after the earliest hit in that sounding. One
-        value, or a mapping by channel key or moment name.
+    start_gate : dict
+        Per-channel overrides for where the culling policy begins, 0-based,
+        counted in each channel's own gates.
+    start_gate_default : int
+        The starting gate for every channel not named in ``start_gate``.
+    spread_earlier : dict
+        Per-channel overrides: also cull this many gates before each hit.
+    spread_earlier_default : int
+        The spread for every channel not named in ``spread_earlier``.
+    disable_tail : dict
+        Per-channel overrides: also cull everything after the earliest hit in
+        that sounding.
+    disable_tail_default : bool
+        The tail policy for every channel not named in ``disable_tail``.
 
     Returns
     -------
@@ -201,6 +220,16 @@ def cull_by_coupling(dataset, action: str = "flag",
         report.notes.append("No sounding positions; the along-line windows cannot be "
                             "formed, so nothing was judged.")
         return dataset, report
+
+    max_reconstruction_error = dataset.with_default(max_reconstruction_error, max_reconstruction_error_default)
+    min_confidence = dataset.with_default(min_confidence, min_confidence_default)
+    cull_below_confidence = dataset.with_default(cull_below_confidence, cull_below_confidence_default)
+    window = dataset.with_default(window, window_default)
+    max_uncertainty = dataset.with_default(max_uncertainty, max_uncertainty_default)
+    n_components = dataset.with_default(n_components, n_components_default)
+    start_gate = dataset.with_default(start_gate, start_gate_default)
+    spread_earlier = dataset.with_default(spread_earlier, spread_earlier_default)
+    disable_tail = dataset.with_default(disable_tail, disable_tail_default)
 
     settings = {key: _applied(own) for key, own in dataset.settings_per_channel(
         max_reconstruction_error=max_reconstruction_error, min_confidence=min_confidence,

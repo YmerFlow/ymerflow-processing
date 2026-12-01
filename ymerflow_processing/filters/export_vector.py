@@ -53,13 +53,14 @@ GeoPackage is OGC 12-128r19. GeoJSON is RFC 7946.
 """
 
 import logging
+import typing
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from ..dataset import FLIGHT_COLUMNS
-from ..pipeline import StepReport
+from ..dataset import FLIGHT_COLUMNS, Dataset
+from ..pipeline import Injected, StepReport
 from ..qc.thresholds import labels, verdict_columns
 
 log = logging.getLogger(__name__)
@@ -271,14 +272,14 @@ def build_layers(dataset, crs, source_crs=None, columns=None,
 
 
 def export_vector(
-    dataset,
+    dataset: Injected[Dataset],
     path: str,
     crs: str,
     source_crs: str | None = None,
     columns: list[str] | None = None,
     lines: bool = True,
     unclassified: str = UNCLASSIFIED,
-    format: str | None = None,
+    format: typing.Literal["gpkg", "geojson"] | None = None,
 ):
     """Write the dataset's per-sounding attributes out as vector geometry.
 

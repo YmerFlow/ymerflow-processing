@@ -47,7 +47,8 @@ import typing
 
 import pydantic
 
-from ..pipeline import StepReport
+from ..dataset import Dataset
+from ..pipeline import Injected, RunnerSupplied, StepReport
 from .cull_manual_edits import apply_manual_edits
 
 log = logging.getLogger(__name__)
@@ -71,11 +72,11 @@ ManualEditUrl = typing.Annotated[
 # For the same reason typing.get_type_hints fails on this function under 3.10;
 # inspect.signature, which swaggerspect and the reference read, does not.
 def save_intermediate_and_apply_diff(
-    dataset,
+    dataset: Injected[Dataset],
     name: typing.Annotated[str, {"json_schema": {"title": "Save point name"}}],
     diff: typing.Annotated[ManualEditUrl,
                            {"json_schema": {"title": "Manual edit"}}] = None,
-    sink=None,
+    sink: RunnerSupplied = None,
 ):
     """Save the state reached here under a name, then replay its manual edit.
 

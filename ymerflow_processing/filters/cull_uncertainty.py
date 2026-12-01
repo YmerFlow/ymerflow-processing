@@ -47,9 +47,10 @@ import logging
 
 import numpy as np
 
+from ..dataset import Dataset
 from ..distribution import summarize
 from ..mask import apply_policy, check_policy, cull, in_use, mark_step
-from ..pipeline import StepReport
+from ..pipeline import Injected, StepReport
 
 log = logging.getLogger(__name__)
 
@@ -72,35 +73,44 @@ def _check(own: dict) -> None:
     check_policy(own)
 
 
-def cull_by_uncertainty(dataset, max_uncertainty: float | dict[str, float],
-                        start_gate: int | dict[str, int] = 0,
-                        spread_earlier: int | dict[str, int] = 0,
-                        disable_tail: bool | dict[str, bool] = False):
+def cull_by_uncertainty(dataset: Injected[Dataset],
+                        max_uncertainty: dict[str, float] = {}, max_uncertainty_default: float | None = None,
+                        start_gate: dict[str, int] = {}, start_gate_default: int = 0,
+                        spread_earlier: dict[str, int] = {}, spread_earlier_default: int = 0,
+                        disable_tail: dict[str, bool] = {}, disable_tail_default: bool = False):
     """Disable gates whose relative uncertainty exceeds ``max_uncertainty``.
 
-    Every parameter is per channel: one value for every channel, or a mapping
-    by channel key or moment name (``{"LM": 0.1, "HM": 0.3}``) naming every
-    channel, since a dual-moment system's moments differ in noise, gate count
-    and turn-off.
+    Every parameter is per channel, since a dual-moment system's moments differ
+    in noise, gate count and turn-off. Each is split in two: ``foo`` a mapping of
+    per-channel overrides by channel key or moment name (``{"LM": 0.1, "HM":
+    0.3}``), and ``foo_default`` the value every channel the mapping does not
+    name takes.
 
     Parameters
     ----------
     dataset : Dataset
         The dataset to cull; its in-use masks are written.
-    max_uncertainty : float | dict
-        Largest relative uncertainty to keep, as a fraction — ``0.15`` is
-        fifteen percent. Inclusive: a point exactly at the limit is kept. **No
-        default:** what is tolerable depends on the inversion. One value, or a
-        mapping by channel key or moment name.
-    start_gate : int | dict
-        Where evaluation begins, 0-based, counted in each channel's own gates.
-        One value, or a mapping by channel key or moment name.
-    spread_earlier : int | dict
-        Also disable this many gates before each hit. One value, or a mapping
-        by channel key or moment name.
-    disable_tail : bool | dict
-        Also disable everything after the earliest hit in that sounding. One
-        value, or a mapping by channel key or moment name.
+    max_uncertainty : dict
+        Per-channel overrides: largest relative uncertainty to keep, as a
+        fraction — ``0.15`` is fifteen percent. Inclusive: a point exactly at
+        the limit is kept.
+    max_uncertainty_default : float | None
+        The limit for every channel not named in ``max_uncertainty``. **No
+        house default:** what is tolerable depends on the inversion, so one of
+        the mapping or this must be given.
+    start_gate : dict
+        Per-channel overrides for where evaluation begins, 0-based, counted in
+        each channel's own gates.
+    start_gate_default : int
+        The starting gate for every channel not named in ``start_gate``.
+    spread_earlier : dict
+        Per-channel overrides: also disable this many gates before each hit.
+    spread_earlier_default : int
+        The spread for every channel not named in ``spread_earlier``.
+    disable_tail : dict
+        Per-channel overrides: also disable everything after the earliest hit.
+    disable_tail_default : bool
+        The tail policy for every channel not named in ``disable_tail``.
 
     Returns
     -------
@@ -115,6 +125,11 @@ def cull_by_uncertainty(dataset, max_uncertainty: float | dict[str, float],
     if not channels:
         report.notes.append("No channels; nothing to inspect.")
         return dataset, report
+
+    max_uncertainty = dataset.with_default(max_uncertainty, max_uncertainty_default)
+    start_gate = dataset.with_default(start_gate, start_gate_default)
+    spread_earlier = dataset.with_default(spread_earlier, spread_earlier_default)
+    disable_tail = dataset.with_default(disable_tail, disable_tail_default)
 
     settings = dataset.settings_per_channel(
         max_uncertainty=max_uncertainty, start_gate=start_gate,

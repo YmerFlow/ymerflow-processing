@@ -47,9 +47,10 @@ import logging
 
 import numpy as np
 
+from ..dataset import Dataset
 from ..distribution import summarize
 from ..filters.misfit import RMS_COLUMN
-from ..pipeline import OPTIONAL, UNJUDGED, StepReport
+from ..pipeline import OPTIONAL, UNJUDGED, Injected, StepReport
 from . import aggregate
 from .thresholds import (
     ASCENDING, GOOD, MARGINAL, OUT_OF_SPEC, classify, describe, is_tier,
@@ -62,7 +63,7 @@ STEP = "data_misfit"
 
 
 def data_misfit(
-    dataset,
+    dataset: Injected[Dataset],
     good_max: float | None = None,
     marginal_max: float | None = None,
     column: str = RMS_COLUMN,

@@ -58,8 +58,9 @@ import logging
 
 import numpy as np
 
+from ..dataset import Dataset
 from ..distribution import summarize
-from ..pipeline import MISSING, StepReport
+from ..pipeline import MISSING, Injected, StepReport
 from . import aggregate
 from .thresholds import (
     ASCENDING, GOOD, MARGINAL, OUT_OF_SPEC, classify, describe, is_tier,
@@ -103,7 +104,7 @@ def along_line_spacing(easting, northing, lines) -> np.ndarray:
 
 
 def sounding_spacing(
-    dataset,
+    dataset: Injected[Dataset],
     good_max: float,
     marginal_max: float,
     output_column: str = "qs_spacing",

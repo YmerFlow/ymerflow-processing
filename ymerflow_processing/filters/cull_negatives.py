@@ -51,8 +51,9 @@ import logging
 
 import numpy as np
 
+from ..dataset import Dataset
 from ..mask import apply_policy, check_policy, cull, in_use, mark_step
-from ..pipeline import StepReport
+from ..pipeline import Injected, StepReport
 
 log = logging.getLogger(__name__)
 
@@ -64,32 +65,38 @@ STEP = "cull_negatives"
 STEP_CODE = 32
 
 
-def cull_negatives(dataset, start_gate: int | dict[str, int] = 0,
-                   spread_earlier: int | dict[str, int] = 0,
-                   disable_tail: bool | dict[str, bool] = False):
+def cull_negatives(dataset: Injected[Dataset],
+                   start_gate: dict[str, int] = {}, start_gate_default: int = 0,
+                   spread_earlier: dict[str, int] = {}, spread_earlier_default: int = 0,
+                   disable_tail: dict[str, bool] = {}, disable_tail_default: bool = False):
     """Disable gates whose measured value is negative.
 
-    Every parameter is per channel: one value for every channel, or a mapping
-    by channel key or moment name (``{"LM": 3, "HM": 8}``) naming every
-    channel, since a dual-moment system's moments differ in gate count and
-    turn-off.
+    Every parameter is per channel, since a dual-moment system's moments differ
+    in gate count and turn-off. Each is split in two: ``foo`` a mapping of
+    per-channel overrides by channel key or moment name (``{"LM": 3, "HM":
+    8}``), and ``foo_default`` the value every channel the mapping does not name
+    takes.
 
     Parameters
     ----------
     dataset : Dataset
         The dataset to cull; its in-use masks are written.
-    start_gate : int | dict
-        Where evaluation begins, 0-based, counted in each channel's own gates.
-        Early gates sit in the transmitter turn-off and legitimately change
-        sign there. One value, or a mapping by channel key or moment name.
-    spread_earlier : int | dict
-        Also disable this many gates before each negative — the contamination
-        precedes its visible onset. One value, or a mapping by channel key or
-        moment name.
-    disable_tail : bool | dict
-        Also disable everything after the earliest negative in that sounding,
-        since a transient does not recover. One value, or a mapping by channel
-        key or moment name.
+    start_gate : dict
+        Per-channel overrides for where evaluation begins, 0-based, counted in
+        each channel's own gates. Early gates sit in the transmitter turn-off
+        and legitimately change sign there.
+    start_gate_default : int
+        The starting gate for every channel not named in ``start_gate``.
+    spread_earlier : dict
+        Per-channel overrides: also disable this many gates before each
+        negative — the contamination precedes its visible onset.
+    spread_earlier_default : int
+        The spread for every channel not named in ``spread_earlier``.
+    disable_tail : dict
+        Per-channel overrides: also disable everything after the earliest
+        negative in that sounding, since a transient does not recover.
+    disable_tail_default : bool
+        The tail policy for every channel not named in ``disable_tail``.
 
     Returns
     -------
@@ -104,6 +111,10 @@ def cull_negatives(dataset, start_gate: int | dict[str, int] = 0,
     if not channels:
         report.notes.append("No channels; nothing to inspect.")
         return dataset, report
+
+    start_gate = dataset.with_default(start_gate, start_gate_default)
+    spread_earlier = dataset.with_default(spread_earlier, spread_earlier_default)
+    disable_tail = dataset.with_default(disable_tail, disable_tail_default)
 
     settings = dataset.settings_per_channel(
         start_gate=start_gate, spread_earlier=spread_earlier, disable_tail=disable_tail)

@@ -28,14 +28,22 @@ Naming gates
 ------------
 Per channel, and a **set or a range** rather than one gate — ``01`` says "one
 nominated gate", which is a limit nobody wants and which R1 argues against
-anyway. Accepted forms, mixable in a list:
+anyway. The form field is one string, the nomination DSL
+(:func:`parse_gate_dsl`): comma-separated values, each a single index or an
+inclusive ``first-last`` range, each either bare (every channel) or
+``channel:``-prefixed (one channel). So:
 
 ``3``
-    One gate.
-``[0, 1, 5]``
-    Those gates.
-``"0-4"``
-    Gates 0 through 4 **inclusive** — five gates.
+    Gate 3, every channel.
+``0, 1, 5``
+    Those gates, every channel.
+``0-4``
+    Gates 0 through 4 **inclusive** — five gates, every channel.
+``ch1: 0-4, ch2: 3``
+    Each channel named separately.
+
+A Python caller may still pass an ``int``, a ``list`` of indices and ranges, or
+a per-channel ``dict`` directly; the string DSL is the one the form writes.
 
 **A range is inclusive and a count is not**, and the two live one filter apart,
 so it is worth stating: ``RemoveInitialGates: 5`` means five gates, 0 through 4,
@@ -57,8 +65,9 @@ import logging
 
 import numpy as np
 
+from ..dataset import Dataset
 from ..mask import cull, enable, mark_step
-from ..pipeline import StepReport
+from ..pipeline import Injected, StepReport
 
 log = logging.getLogger(__name__)
 
@@ -132,18 +141,93 @@ def parse_gates(nominated, width: int) -> list[int]:
     return sorted(set(out))
 
 
-def set_inuse_gates(dataset, enable_gates: int | str | list[int | str] | dict | None = None,
-                   disable_gates: int | str | list[int | str] | dict | None = None):
+def parse_gate_dsl(text, dataset) -> dict:
+    """Gate nominations from the one-string DSL, as ``{channel_key: [gatespec]}``.
+
+    A single string names gates across channels, so the form is one text field
+    rather than an untitled ``int | str | list | dict`` union. The grammar::
+
+        nomination := value ("," value)*          # whitespace allowed anywhere
+        value      := [ channel ":" ] gatespec
+        gatespec   := N  |  N "-" N                # single index, or range; 0-based
+
+    A bare ``gatespec`` applies to every channel; a ``channel:``-prefixed one to
+    that channel only. The whole string is the union of all of them; overlaps
+    dedup. Gate indices are 0-based positions in the delivered data, exactly as
+    :func:`parse_gates` reads them — the DSL does no re-basing. The channel token
+    is resolved by :meth:`Dataset.channel`, which takes a key (``ch1``) or a name
+    (``LM``), so key/name handling is identical to the mapping path.
+
+    Each channel's value is the list of its ``gatespec`` strings, which
+    :func:`parse_gates` then expands and width-checks unchanged — the only new
+    work here is the split into per-channel lists.
+
+    Parameters
+    ----------
+    text : str
+        A DSL string, e.g. ``"0-4, ch1: 6"``.
+    dataset : Dataset
+        The dataset, for resolving channel tokens to keys.
+
+    Returns
+    -------
+    dict
+        Channel key to a list of gatespec strings, only for channels nominated.
+    """
+    broadcast: list = []
+    per: dict = {}
+    for value in str(text).split(","):
+        value = value.strip()
+        if not value:
+            continue
+        channel, sep, gatespec = value.partition(":")
+        if sep:
+            per.setdefault(dataset.channel(channel.strip()).key, []).append(gatespec.strip())
+        else:
+            broadcast.append(value)
+    out: dict = {}
+    for channel in dataset.channels:
+        specs = broadcast + per.get(channel.key, [])
+        if specs:
+            out[channel.key] = list(specs)
+    return out
+
+
+def resolve_nominations(dataset, value) -> dict:
+    """A gate nomination as ``{channel_key: nomination}``, however it was given.
+
+    Dispatches on type so the declared ``str`` the form fills in and the
+    ``int`` / ``list`` / ``dict`` a Python caller may pass all reach
+    :func:`parse_gates` the same way:
+
+    * ``None`` or ``""`` — the sentinel, no nomination (an empty mapping).
+    * ``str`` — the DSL, parsed by :func:`parse_gate_dsl`.
+    * anything else (``int`` / ``list`` / ``dict``) — broadcast or mapped by
+      :meth:`Dataset.resolve_per_channel`, exactly as before.
+    """
+    if value is None or value == "":
+        return {}
+    if isinstance(value, str):
+        return parse_gate_dsl(value, dataset)
+    return dataset.resolve_per_channel(value)
+
+
+def set_inuse_gates(dataset: Injected[Dataset], enable_gates: str = None,
+                    disable_gates: str = None):
     """Set named gates in the mask, either direction, per channel.
 
     Parameters
     ----------
     dataset : Dataset
         The dataset to edit; its in-use masks are written.
-    enable_gates : int | str | list | dict | None
-        Gates to turn back on, per channel key or moment name (``{"ch1":
-        "0-5"}``), or one nomination for every channel.
-    disable_gates : int | str | list | dict | None
+    enable_gates : str
+        Gates to turn back on, as the one-string DSL (see
+        :func:`parse_gate_dsl`): bare values apply to every channel, a
+        ``channel:`` prefix to one. ``"0-5"`` turns on the first six gates of
+        every channel; ``"ch1: 0-5, ch2: 3"`` names each. Indices are 0-based.
+        A Python caller may still pass an ``int``, a ``list`` or a per-channel
+        ``dict``.
+    disable_gates : str
         Gates to turn off, in the same forms.
 
     Returns
@@ -161,7 +245,10 @@ def set_inuse_gates(dataset, enable_gates: int | str | list[int | str] | dict | 
     frame = dataset.flightlines
     report.soundings_total = 0 if frame is None else len(frame)
 
-    if enable_gates is None and disable_gates is None:
+    # "" is the empty string a cleared form field sends, identical to None here;
+    # a bare 0 is the first gate, not "unset", so the test is against the
+    # sentinels explicitly rather than falsiness.
+    if enable_gates in (None, "") and disable_gates in (None, ""):
         raise ValueError(
             "set_inuse_gates needs enable_gates or disable_gates. With neither "
             "it would do nothing, which is better said by leaving the step out."
@@ -173,8 +260,8 @@ def set_inuse_gates(dataset, enable_gates: int | str | list[int | str] | dict | 
         return dataset, report
 
     wanted = {
-        "enabled": dataset.resolve_per_channel(enable_gates) if enable_gates is not None else {},
-        "disabled": dataset.resolve_per_channel(disable_gates) if disable_gates is not None else {},
+        "enabled": resolve_nominations(dataset, enable_gates),
+        "disabled": resolve_nominations(dataset, disable_gates),
     }
 
     per_channel: dict = {}

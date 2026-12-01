@@ -70,6 +70,7 @@ inversion to have run.
 import logging
 
 import numpy as np
+import pydantic
 
 from geopandas import GeoDataFrame
 from libaarhusxyz.xyz import XYZ
@@ -78,7 +79,7 @@ from ..dataset import Dataset
 from ..distribution import summarize
 from ..mask import apply_policy, cull, in_use, mark_step
 from .misfit import ensure_misfit
-from ..pipeline import StepReport
+from ..pipeline import Injected, StepReport
 
 log = logging.getLogger(__name__)
 
@@ -182,9 +183,12 @@ def gate_distances(first: float, last: float, times) -> np.ndarray:
     return float(first) + span * (float(last) - float(first))
 
 
-def cull_near_infrastructure(dataset, infrastructure: str | GeoDataFrame,
-                             distance_first: float | dict[str, float],
-                             distance_last: float | dict[str, float] | None = None,
+def cull_near_infrastructure(dataset: Injected[Dataset],
+                             infrastructure: pydantic.AnyUrl,
+                             distance_first: dict[str, float] = {},
+                             distance_first_default: float | None = None,
+                             distance_last: dict[str, float] = {},
+                             distance_last_default: float | None = None,
                              crs: str | None = None, start_gate: int = 0,
                              spread_earlier: int = 0,
                              disable_tail: bool = False):
@@ -194,15 +198,22 @@ def cull_near_infrastructure(dataset, infrastructure: str | GeoDataFrame,
     ----------
     dataset : Dataset
         The dataset to cull; its in-use masks are written.
-    infrastructure : geopandas.GeoDataFrame | geopandas.GeoSeries | str
-        Vector geometry of the features to stay clear of — powerlines, fences,
-        pipelines — or a path geopandas can read.
-    distance_first : float | dict
-        Exclusion distance at the first gate, in the survey's CRS units. Per
-        channel key or moment name, or one value for all.
-    distance_last : float | dict | None
-        The same at the last gate; interpolated in log time between the two.
-        Constant if unset.
+    infrastructure : str
+        A URL or path to vector geometry of the features to stay clear of —
+        powerlines, fences, pipelines — in any format geopandas reads. A Python
+        caller may pass an already-loaded ``GeoDataFrame`` instead.
+    distance_first : dict
+        Per-channel overrides for the exclusion distance at the first gate, in
+        the survey's CRS units, by channel key or moment name.
+    distance_first_default : float | None
+        The exclusion distance at the first gate for every channel not named in
+        ``distance_first``.
+    distance_last : dict
+        Per-channel overrides for the exclusion distance at the last gate;
+        interpolated in log time between first and last.
+    distance_last_default : float | None
+        The exclusion distance at the last gate for every channel not named in
+        ``distance_last``. Constant (equal to the first) if unset.
     crs : str | None
         The survey's CRS, if the dataset does not carry one.
     start_gate : int
@@ -217,6 +228,8 @@ def cull_near_infrastructure(dataset, infrastructure: str | GeoDataFrame,
     tuple
         ``(dataset, StepReport)``.
     """
+    distance_first = dataset.with_default(distance_first, distance_first_default)
+    distance_last = dataset.with_default(distance_last, distance_last_default)
     if infrastructure is None or distance_first is None:
         raise ValueError(
             f"{INFRASTRUCTURE} needs infrastructure and distance_first.")
@@ -225,11 +238,13 @@ def cull_near_infrastructure(dataset, infrastructure: str | GeoDataFrame,
                  disable_tail)
 
 
-def cull_by_misfit(dataset, max_misfit: float,
-                   result: str | XYZ | Dataset | None = None,
-                   within: str | GeoDataFrame | None = None,
-                   distance_first: float | dict[str, float] | None = None,
-                   distance_last: float | dict[str, float] | None = None,
+def cull_by_misfit(dataset: Injected[Dataset], max_misfit: float,
+                   result: pydantic.AnyUrl | None = None,
+                   within: pydantic.AnyUrl | None = None,
+                   distance_first: dict[str, float] = {},
+                   distance_first_default: float | None = None,
+                   distance_last: dict[str, float] = {},
+                   distance_last_default: float | None = None,
                    crs: str | None = None, start_gate: int = 0,
                    spread_earlier: int = 0, disable_tail: bool = False):
     """Disable gates a previous inversion fit poorly, optionally only near mapped features.
@@ -242,23 +257,32 @@ def cull_by_misfit(dataset, max_misfit: float,
     max_misfit : float
         Largest acceptable gatewise misfit, **in standard deviations**. Data
         missed by more than this is suspect.
-    result : XYZ | Dataset | str | Path | None
-        A previous inversion's or forward model's output. **Only needed when
-        the dataset has no misfit column yet** — this reads the column first
-        and computes one from the result only if there is none, writing it so
-        nothing recomputes it. Running ``compute_misfit`` beforehand makes this
-        an ordinary filter thresholding a column, which is what ``01`` asks for.
-    within : geopandas.GeoDataFrame | geopandas.GeoSeries | str | None
-        Restrict the cull to soundings within ``distance_first`` /
-        ``distance_last`` of these features. Poorly fit **and** near a feature
-        is more selective than either alone (``01``): a poor fit away from
-        anything mapped may be geology a 1D model cannot represent, and
-        removing it removes the evidence that the model was wrong.
-    distance_first : float | dict | None
-        Exclusion distance at the first gate, in the survey's CRS units, when
-        ``within`` is given. Per channel key or moment name, or one value.
-    distance_last : float | dict | None
-        The same at the last gate. Constant if unset.
+    result : str | None
+        A URL or path to a previous inversion's or forward model's output.
+        **Only needed when the dataset has no misfit column yet** — this reads
+        the column first and computes one from the result only if there is none,
+        writing it so nothing recomputes it. Running ``compute_misfit``
+        beforehand makes this an ordinary filter thresholding a column, which is
+        what ``01`` asks for. A Python caller may pass a loaded ``XYZ`` or
+        ``Dataset`` instead.
+    within : str | None
+        A URL or path to vector geometry: restrict the cull to soundings within
+        ``distance_first`` / ``distance_last`` of these features. Poorly fit
+        **and** near a feature is more selective than either alone (``01``): a
+        poor fit away from anything mapped may be geology a 1D model cannot
+        represent, and removing it removes the evidence that the model was
+        wrong. A Python caller may pass a loaded ``GeoDataFrame`` instead.
+    distance_first : dict
+        Per-channel overrides for the exclusion distance at the first gate, in
+        the survey's CRS units, when ``within`` is given.
+    distance_first_default : float | None
+        The exclusion distance at the first gate for every channel not named in
+        ``distance_first``.
+    distance_last : dict
+        Per-channel overrides for the exclusion distance at the last gate.
+    distance_last_default : float | None
+        The exclusion distance at the last gate for every channel not named in
+        ``distance_last``. Constant (equal to the first) if unset.
     crs : str | None
         The survey's CRS, if the dataset does not carry one.
     start_gate : int
@@ -273,6 +297,8 @@ def cull_by_misfit(dataset, max_misfit: float,
     tuple
         ``(dataset, StepReport)``.
     """
+    distance_first = dataset.with_default(distance_first, distance_first_default)
+    distance_last = dataset.with_default(distance_last, distance_last_default)
     if max_misfit is None:
         raise ValueError(
             f"{MISFIT} needs max_misfit. The misfit is in standard deviations, "

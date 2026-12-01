@@ -65,9 +65,9 @@ import logging
 import numpy as np
 import pandas as pd
 
-from ..dataset import STASH_PREFIX, stash_key
+from ..dataset import STASH_PREFIX, Dataset, stash_key
 from ..distribution import summarize
-from ..pipeline import StepReport
+from ..pipeline import Injected, StepReport
 
 log = logging.getLogger(__name__)
 
@@ -100,7 +100,7 @@ def applied(dataset) -> str | None:
     return str(value) if value else None
 
 
-def add_noise(dataset, seed: int = DEFAULT_SEED,
+def add_noise(dataset: Injected[Dataset], seed: int = DEFAULT_SEED,
                              channels: list[str] | None = None,
                              again: bool = False, stash: bool = True):
     """Add noise drawn from each datum's assigned uncertainty.

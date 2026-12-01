@@ -44,7 +44,8 @@ without knowing what was intended. What it can do is say so, and it does.
 
 import logging
 
-from ..pipeline import StepReport
+from ..dataset import Dataset
+from ..pipeline import Injected, StepReport
 
 log = logging.getLogger(__name__)
 
@@ -89,7 +90,7 @@ def _note_discovery_loss(dataset, report, before):
 
 # ── Attributes ───────────────────────────────────────────────────────────────
 
-def copy_attribute(dataset, source: str, destination: str):
+def copy_attribute(dataset: Injected[Dataset], source: str, destination: str):
     """Copy a per-sounding attribute, leaving the original (filter_14).
 
     Parameters
@@ -117,7 +118,7 @@ def copy_attribute(dataset, source: str, destination: str):
     return dataset, report
 
 
-def rename_attribute(dataset, source: str, destination: str):
+def rename_attribute(dataset: Injected[Dataset], source: str, destination: str):
     """Rename a per-sounding attribute (filter_16).
 
     Parameters
@@ -145,7 +146,7 @@ def rename_attribute(dataset, source: str, destination: str):
     return dataset, report
 
 
-def remove_attribute(dataset, name: str):
+def remove_attribute(dataset: Injected[Dataset], name: str):
     """Remove a per-sounding attribute (filter_18).
 
     Parameters
@@ -170,7 +171,7 @@ def remove_attribute(dataset, name: str):
 
 # ── Arrays ───────────────────────────────────────────────────────────────────
 
-def copy_array(dataset, source: str, destination: str):
+def copy_array(dataset: Injected[Dataset], source: str, destination: str):
     """Copy a per-gate array, leaving the original (filter_15).
 
     Parameters
@@ -198,7 +199,7 @@ def copy_array(dataset, source: str, destination: str):
     return dataset, report
 
 
-def rename_array(dataset, source: str, destination: str):
+def rename_array(dataset: Injected[Dataset], source: str, destination: str):
     """Rename a per-gate array (filter_17).
 
     Parameters
@@ -228,7 +229,7 @@ def rename_array(dataset, source: str, destination: str):
     return dataset, report
 
 
-def remove_array(dataset, name: str):
+def remove_array(dataset: Injected[Dataset], name: str):
     """Remove a per-gate array (filter_19).
 
     Parameters

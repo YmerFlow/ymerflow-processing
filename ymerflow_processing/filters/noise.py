@@ -94,11 +94,13 @@ value is reported under ``measured`` either way.
 """
 
 import logging
+import typing
 from dataclasses import dataclass, field
 
 import numpy as np
 
-from ..pipeline import StepReport
+from ..dataset import Dataset
+from ..pipeline import Injected, StepReport
 
 log = logging.getLogger(__name__)
 
@@ -419,11 +421,12 @@ def _fit(times, noise, exponent=None):
     return float(np.exp(intercept)), float(slope)
 
 
-def set_noise_floor(dataset, scope: str = PER_DATASET,
+def set_noise_floor(dataset: Injected[Dataset],
+                    scope: typing.Literal["per_line", "per_flight", "per_dataset"] = PER_DATASET,
                     noise_level_1ms: float | None = None,
                     noise_exponent: float = DEFAULT_EXPONENT,
                     fit_exponent: bool = False,
-                    late_gates: int | dict[str, int] | None = None):
+                    late_gates: dict[str, int] = {}, late_gates_default: int | None = None):
     """Set the dataset's noise floor — supplied or estimated — for every consumer.
 
     The floor and its slope are one value for the dataset, not one per moment
@@ -459,12 +462,15 @@ def set_noise_floor(dataset, scope: str = PER_DATASET,
         checking the assumption: a fitted value far from ``-0.5`` usually means
         the gates fitted over are not ambient noise. The fitted value is
         reported under ``measured`` whether or not it is applied.
-    late_gates : int | dict | None
-        How many trailing gates to estimate from. Enough to fit a slope, few
-        enough to be noise-dominated; the last third by default. One value for
-        every channel, or a mapping by channel key or moment name (``{"LM": 6,
-        "HM": 10}``) naming every channel. The per-gate scatter is reported so
-        the choice is checkable rather than trusted.
+    late_gates : dict
+        Per-channel overrides: how many trailing gates to estimate from, by
+        channel key or moment name (``{"LM": 6, "HM": 10}``), since the moments'
+        gate counts differ.
+    late_gates_default : int | None
+        How many trailing gates for every channel not named in ``late_gates``.
+        Enough to fit a slope, few enough to be noise-dominated; the last third
+        by default (unset). The per-gate scatter is reported so the choice is
+        checkable rather than trusted.
 
     Returns
     -------
@@ -503,6 +509,7 @@ def set_noise_floor(dataset, scope: str = PER_DATASET,
     else:
         groups = np.zeros(len(frame))
 
+    late_gates = dataset.with_default(late_gates, late_gates_default)
     settings = dataset.settings_per_channel(late_gates=late_gates)
 
     per_channel, levels, slopes = {}, [], []

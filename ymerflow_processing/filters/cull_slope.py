@@ -46,9 +46,10 @@ import logging
 
 import numpy as np
 
+from ..dataset import Dataset
 from ..distribution import summarize
 from ..mask import apply_policy, check_policy, cull, in_use, mark_step
-from ..pipeline import StepReport
+from ..pipeline import Injected, StepReport
 from ..transient import log_slope
 
 log = logging.getLogger(__name__)
@@ -78,38 +79,48 @@ def _check(own: dict) -> None:
     check_policy(own)
 
 
-def cull_by_slope(dataset, shallowest: float | dict[str, float] | None = None,
-                  steepest: float | dict[str, float] | None = None,
-                  start_gate: int | dict[str, int] = 0,
-                  spread_earlier: int | dict[str, int] = 0,
-                  disable_tail: bool | dict[str, bool] = False):
+def cull_by_slope(dataset: Injected[Dataset],
+                  shallowest: dict[str, float] = {}, shallowest_default: float | None = None,
+                  steepest: dict[str, float] = {}, steepest_default: float | None = None,
+                  start_gate: dict[str, int] = {}, start_gate_default: int = 0,
+                  spread_earlier: dict[str, int] = {}, spread_earlier_default: int = 0,
+                  disable_tail: dict[str, bool] = {}, disable_tail_default: bool = False):
     """Disable data whose local decay rate is implausible.
 
-    Every parameter is per channel: one value for every channel, or a mapping
-    by channel key or moment name (``{"LM": -0.5, "HM": -1.0}``) naming every
-    channel, since a dual-moment system's moments differ in noise, gate count
-    and turn-off and one bound rarely serves both.
+    Every parameter is per channel, since a dual-moment system's moments differ
+    in noise, gate count and turn-off and one bound rarely serves both. Each is
+    split in two: ``foo`` a mapping of per-channel overrides by channel key or
+    moment name (``{"LM": -0.5, "HM": -1.0}``), and ``foo_default`` the value
+    every channel the mapping does not name takes. Give the default alone for
+    one value across channels, the mapping to differ them.
 
     Parameters
     ----------
     dataset : Dataset
         The dataset to cull; its in-use masks are written.
-    shallowest : float | dict | None
-        Slopes above this — closer to flat — are culled (filter_25). Signed and
-        negative for a decay. One value, or a mapping by channel key or moment
-        name.
-    steepest : float | dict | None
-        Slopes below this — falling faster — are culled (filter_26). One value,
-        or a mapping by channel key or moment name.
-    start_gate : int | dict
-        Where evaluation begins, 0-based, counted in each channel's own gates.
-        One value, or a mapping by channel key or moment name.
-    spread_earlier : int | dict
-        Also disable this many gates before each hit. One value, or a mapping
-        by channel key or moment name.
-    disable_tail : bool | dict
-        Also disable everything after the earliest hit. One value, or a mapping
-        by channel key or moment name.
+    shallowest : dict
+        Per-channel overrides: slopes above this — closer to flat — are culled
+        (filter_25). Signed and negative for a decay.
+    shallowest_default : float | None
+        The shallow bound for every channel not named in ``shallowest``.
+    steepest : dict
+        Per-channel overrides: slopes below this — falling faster — are culled
+        (filter_26).
+    steepest_default : float | None
+        The steep bound for every channel not named in ``steepest``.
+    start_gate : dict
+        Per-channel overrides for where evaluation begins, 0-based, counted in
+        each channel's own gates.
+    start_gate_default : int
+        The starting gate for every channel not named in ``start_gate``.
+    spread_earlier : dict
+        Per-channel overrides: also disable this many gates before each hit.
+    spread_earlier_default : int
+        The spread for every channel not named in ``spread_earlier``.
+    disable_tail : dict
+        Per-channel overrides: also disable everything after the earliest hit.
+    disable_tail_default : bool
+        The tail policy for every channel not named in ``disable_tail``.
 
     Returns
     -------
@@ -119,6 +130,12 @@ def cull_by_slope(dataset, shallowest: float | dict[str, float] | None = None,
     report = StepReport(step=STEP)
     frame = dataset.flightlines
     report.soundings_total = 0 if frame is None else len(frame)
+
+    shallowest = dataset.with_default(shallowest, shallowest_default)
+    steepest = dataset.with_default(steepest, steepest_default)
+    start_gate = dataset.with_default(start_gate, start_gate_default)
+    spread_earlier = dataset.with_default(spread_earlier, spread_earlier_default)
+    disable_tail = dataset.with_default(disable_tail, disable_tail_default)
 
     settings = dataset.settings_per_channel(
         shallowest=shallowest, steepest=steepest, start_gate=start_gate,

@@ -81,14 +81,16 @@ interpolating between cells invents relief the model does not claim.
 """
 
 import logging
+import typing
 
 import numpy as np
+import pydantic
 import rasterio
 from rasterio.io import DatasetReader
 from rasterio.warp import transform as warp_transform
 
-from ..dataset import STASH_PREFIX, stash_key
-from ..pipeline import StepReport
+from ..dataset import STASH_PREFIX, Dataset, stash_key
+from ..pipeline import Injected, StepReport
 
 log = logging.getLogger(__name__)
 
@@ -160,9 +162,10 @@ def sample_terrain(raster, easting, northing, source_crs=None, band: int = 1):
             opened.close()
 
 
-def apply_terrain_model(dataset, terrain: str | DatasetReader, crs: str | None = None,
+def apply_terrain_model(dataset: Injected[Dataset], terrain: pydantic.AnyUrl,
+                        crs: str | None = None,
                         band: int = 1,
-                        preserve: str = PRESERVE_ELEVATION,
+                        preserve: typing.Literal["elevation", "altitude"] = PRESERVE_ELEVATION,
                         altitude_column: str | None = None,
                         elevation_column: str | None = None,
                         stash: bool = True):
@@ -172,9 +175,10 @@ def apply_terrain_model(dataset, terrain: str | DatasetReader, crs: str | None =
     ----------
     dataset : Dataset
         The dataset whose altitude or elevation column is rewritten.
-    terrain : rasterio.DatasetReader | str | Path
-        The terrain model — an open ``rasterio`` dataset or a path. Its values
-        are ground elevation in the same vertical units as the delivery.
+    terrain : str
+        A URL or path to the terrain model, whose values are ground elevation
+        in the same vertical units as the delivery. A Python caller may pass an
+        open ``rasterio`` dataset instead.
     crs : str | None
         The survey's horizontal CRS, needed only if it differs from the
         raster's. Taken from the dataset when it carries one.

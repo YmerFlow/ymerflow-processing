@@ -38,15 +38,15 @@ add_noise(seed: int = 42, channels: list[str] | None = None, again: bool = False
 Add noise drawn from each datum's assigned uncertainty.
 
 ### apply_manual_edits  [cull gates]
-apply_manual_edits(diff: str | libaarhusxyz.xyz.XYZ, checkpoint: str | None = None)
+apply_manual_edits(diff: pydantic.networks.AnyUrl, checkpoint: str | None = None)
 Apply a hand-authored in-use diff at the soundings it names.
 
 ### apply_nominal_current  [corrections]
-apply_nominal_current(columns: str | dict[str, str] | None = None, stash: bool = True)
+apply_nominal_current(columns: str = None, stash: bool = True)
 Overwrite the per-sounding transmitter current with the declared nominal.
 
 ### apply_terrain_model  [corrections]
-apply_terrain_model(terrain: str | rasterio.io.DatasetReader, crs: str | None = None, band: int = 1, preserve: str = 'elevation', altitude_column: str | None = None, elevation_column: str | None = None, stash: bool = True)
+apply_terrain_model(terrain: pydantic.networks.AnyUrl, crs: str | None = None, band: int = 1, preserve: Literal['elevation', 'altitude'] = 'elevation', altitude_column: str | None = None, elevation_column: str | None = None, stash: bool = True)
 Re-express altitude against a terrain model.
 
 ### assign_uncertainty  [noise]
@@ -54,15 +54,15 @@ assign_uncertainty(relative_fraction: float | None = None, stash: bool = True)
 Replace uncertainties with the noise floor and a proportional error.
 
 ### average_along_line  [averaging]
-average_along_line(width_first: int | dict[str, int], width_last: int | dict[str, int] | None = None, method: str = 'hann', min_valid_fraction: float | dict[str, float] = 0.5, decimate_to: float | None = None, line_column: str | None = None, stash: bool = True, alpha: float | dict[str, float] = 0.1, max_weight_factor: float | dict[str, float] = 10.0, independent_fraction: float | dict[str, float] = 0.0)
+average_along_line(width_first: dict[str, int] = {}, width_first_default: int | None = None, width_last: dict[str, int] = {}, width_last_default: int | None = None, method: str = 'hann', min_valid_fraction: dict[str, float] = {}, min_valid_fraction_default: float | None = 0.5, decimate_to: float | None = None, line_column: str | None = None, stash: bool = True, alpha: dict[str, float] = {}, alpha_default: float | None = 0.1, max_weight_factor: dict[str, float] = {}, max_weight_factor_default: float | None = 10.0, independent_fraction: dict[str, float] = {}, independent_fraction_default: float | None = 0.0)
 Average each sounding with its along-line neighbours.
 
 ### classify_lines  [selection]
-classify_lines(criterion: str, line_type: str, threshold: float | None = None, lines: list[int | str] | None = None, altitude_column: str | None = None, line_column: str | None = None, default_line_type: str = 'Production')
+classify_lines(criterion: Literal['height_threshold', 'explicit'], line_type: str, threshold: float | None = None, lines: list[int | str] | None = None, altitude_column: str | None = None, line_column: str | None = None, default_line_type: str = 'Production')
 Label flightlines, without removing anything.
 
 ### compute_misfit  [noise]
-compute_misfit(result: str | libaarhusxyz.xyz.XYZ | ymerflow_processing.dataset.Dataset, rms_column: str = 'resdata')
+compute_misfit(result: pydantic.networks.AnyUrl, rms_column: str = 'resdata')
 Write misfit between the data and a forward synthetic as columns.
 
 ### copy_array  [housekeeping]
@@ -86,43 +86,43 @@ cull_by_altitude_tilt(max_pitch: float | None = None, max_roll: float | None = N
 Disable soundings flown outside the geometry the forward model assumes.
 
 ### cull_by_coupling  [cull gates]
-cull_by_coupling(action: str = 'flag', max_reconstruction_error: float | dict[str, float] = 2.5, min_confidence: float | dict[str, float] = 0.99, cull_below_confidence: float | dict[str, float] | None = None, window: float | dict[str, float] = 15.0, max_uncertainty: float | dict[str, float] = 0.2, n_components: int | dict[str, int] = 8, confidence_column: str = 'qs_coupling', start_gate: int | dict[str, int] = 0, spread_earlier: int | dict[str, int] = 1, disable_tail: bool | dict[str, bool] = True)
+cull_by_coupling(action: str = 'flag', max_reconstruction_error: dict[str, float] = {}, max_reconstruction_error_default: float | None = 2.5, min_confidence: dict[str, float] = {}, min_confidence_default: float | None = 0.99, cull_below_confidence: dict[str, float] = {}, cull_below_confidence_default: float | None = None, window: dict[str, float] = {}, window_default: float | None = 15.0, max_uncertainty: dict[str, float] = {}, max_uncertainty_default: float | None = 0.2, n_components: dict[str, int] = {}, n_components_default: int | None = 8, confidence_column: str = 'qs_coupling', start_gate: dict[str, int] = {}, start_gate_default: int = 0, spread_earlier: dict[str, int] = {}, spread_earlier_default: int = 1, disable_tail: dict[str, bool] = {}, disable_tail_default: bool = True)
 Mark, and optionally cull, gates the survey's basis cannot reproduce.
 
 ### cull_by_curvature  [cull gates]
-cull_by_curvature(max_curvature: float | dict[str, float] | None = None, min_curvature: float | dict[str, float] | None = None, start_gate: int | dict[str, int] = 0, spread_earlier: int | dict[str, int] = 0, disable_tail: bool | dict[str, bool] = False)
+cull_by_curvature(max_curvature: dict[str, float] = {}, max_curvature_default: float | None = None, min_curvature: dict[str, float] = {}, min_curvature_default: float | None = None, start_gate: dict[str, int] = {}, start_gate_default: int = 0, spread_earlier: dict[str, int] = {}, spread_earlier_default: int = 0, disable_tail: dict[str, bool] = {}, disable_tail_default: bool = False)
 Disable data whose local curvature is implausible.
 
 ### cull_by_misfit  [cull gates]
-cull_by_misfit(max_misfit: float, result: str | libaarhusxyz.xyz.XYZ | ymerflow_processing.dataset.Dataset | None = None, within: str | geopandas.geodataframe.GeoDataFrame | None = None, distance_first: float | dict[str, float] | None = None, distance_last: float | dict[str, float] | None = None, crs: str | None = None, start_gate: int = 0, spread_earlier: int = 0, disable_tail: bool = False)
+cull_by_misfit(max_misfit: float, result: pydantic.networks.AnyUrl | None = None, within: pydantic.networks.AnyUrl | None = None, distance_first: dict[str, float] = {}, distance_first_default: float | None = None, distance_last: dict[str, float] = {}, distance_last_default: float | None = None, crs: str | None = None, start_gate: int = 0, spread_earlier: int = 0, disable_tail: bool = False)
 Disable gates a previous inversion fit poorly, optionally only near mapped features.
 
 ### cull_by_slope  [cull gates]
-cull_by_slope(shallowest: float | dict[str, float] | None = None, steepest: float | dict[str, float] | None = None, start_gate: int | dict[str, int] = 0, spread_earlier: int | dict[str, int] = 0, disable_tail: bool | dict[str, bool] = False)
+cull_by_slope(shallowest: dict[str, float] = {}, shallowest_default: float | None = None, steepest: dict[str, float] = {}, steepest_default: float | None = None, start_gate: dict[str, int] = {}, start_gate_default: int = 0, spread_earlier: dict[str, int] = {}, spread_earlier_default: int = 0, disable_tail: dict[str, bool] = {}, disable_tail_default: bool = False)
 Disable data whose local decay rate is implausible.
 
 ### cull_by_uncertainty  [cull gates]
-cull_by_uncertainty(max_uncertainty: float | dict[str, float], start_gate: int | dict[str, int] = 0, spread_earlier: int | dict[str, int] = 0, disable_tail: bool | dict[str, bool] = False)
+cull_by_uncertainty(max_uncertainty: dict[str, float] = {}, max_uncertainty_default: float | None = None, start_gate: dict[str, int] = {}, start_gate_default: int = 0, spread_earlier: dict[str, int] = {}, spread_earlier_default: int = 0, disable_tail: dict[str, bool] = {}, disable_tail_default: bool = False)
 Disable gates whose relative uncertainty exceeds ``max_uncertainty``.
 
 ### cull_near_infrastructure  [cull gates]
-cull_near_infrastructure(infrastructure: str | geopandas.geodataframe.GeoDataFrame, distance_first: float | dict[str, float], distance_last: float | dict[str, float] | None = None, crs: str | None = None, start_gate: int = 0, spread_earlier: int = 0, disable_tail: bool = False)
+cull_near_infrastructure(infrastructure: pydantic.networks.AnyUrl, distance_first: dict[str, float] = {}, distance_first_default: float | None = None, distance_last: dict[str, float] = {}, distance_last_default: float | None = None, crs: str | None = None, start_gate: int = 0, spread_earlier: int = 0, disable_tail: bool = False)
 Disable gates whose sounding lies within an exclusion distance of a mapped feature.
 
 ### cull_negatives  [cull gates]
-cull_negatives(start_gate: int | dict[str, int] = 0, spread_earlier: int | dict[str, int] = 0, disable_tail: bool | dict[str, bool] = False)
+cull_negatives(start_gate: dict[str, int] = {}, start_gate_default: int = 0, spread_earlier: dict[str, int] = {}, spread_earlier_default: int = 0, disable_tail: dict[str, bool] = {}, disable_tail_default: bool = False)
 Disable gates whose measured value is negative.
 
 ### cull_sparse_soundings  [cull soundings]
-cull_sparse_soundings(minimum_gates: int | dict[str, int])
+cull_sparse_soundings(minimum_gates: dict[str, int] = {}, minimum_gates_default: int | None = None)
 Disable soundings whose usable gate count has fallen below ``minimum``.
 
 ### export_vector  [housekeeping]
-export_vector(path: str, crs: str, source_crs: str | None = None, columns: list[str] | None = None, lines: bool = True, unclassified: str = 'Unclassified', format: str | None = None)
+export_vector(path: str, crs: str, source_crs: str | None = None, columns: list[str] | None = None, lines: bool = True, unclassified: str = 'Unclassified', format: Optional[Literal['gpkg', 'geojson']] = None)
 Write the dataset's per-sounding attributes out as vector geometry.
 
 ### inflate_uncertainty  [noise]
-inflate_uncertainty(fraction: float | dict[str, float], gates: int | str | list[int | str] | dict | None = None)
+inflate_uncertainty(fraction: dict[str, float] = {}, fraction_default: float | None = None, gates: str = None)
 Add ``fraction`` to the uncertainty of the nominated gates.
 
 ### remove_array  [housekeeping]
@@ -146,19 +146,19 @@ save_intermediate_and_apply_diff(name: str, diff: pydantic.networks.AnyUrl = Non
 Save the state reached here under a name, then replay its manual edit.
 
 ### select_lines  [selection]
-select_lines(criterion: str, line_types: list[str] | None = None, lines: list[int | str] | None = None, line_column: str | None = None)
+select_lines(criterion: Literal['line_type', 'explicit_lines'], line_types: list[str] | None = None, lines: list[int | str] | None = None, line_column: str | None = None)
 Reduce the dataset to the flightlines wanted. **Drops soundings.**
 
 ### select_moments  [selection]
-select_moments(criterion: str, keep: list[str], drop_system_blocks: bool = True, drop_unclaimed: bool = False)
+select_moments(criterion: Literal['component', 'moment'], keep: list[str], drop_system_blocks: bool = True, drop_unclaimed: bool = False)
 Keep only the channels whose ``criterion`` value is in ``keep``.
 
 ### set_inuse_gates  [cull gates]
-set_inuse_gates(enable_gates: int | str | list[int | str] | dict | None = None, disable_gates: int | str | list[int | str] | dict | None = None)
+set_inuse_gates(enable_gates: str = None, disable_gates: str = None)
 Set named gates in the mask, either direction, per channel.
 
 ### set_noise_floor  [noise]
-set_noise_floor(scope: str = 'per_dataset', noise_level_1ms: float | None = None, noise_exponent: float = -0.5, fit_exponent: bool = False, late_gates: int | dict[str, int] | None = None)
+set_noise_floor(scope: Literal['per_line', 'per_flight', 'per_dataset'] = 'per_dataset', noise_level_1ms: float | None = None, noise_exponent: float = -0.5, fit_exponent: bool = False, late_gates: dict[str, int] = {}, late_gates_default: int | None = None)
 Set the dataset's noise floor — supplied or estimated — for every consumer.
 
 ### zero_attitude  [corrections]
