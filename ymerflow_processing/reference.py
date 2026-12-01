@@ -40,7 +40,7 @@ import typing
 from numpydoc.docscrape import NumpyDocString
 
 from .pipeline import (
-    CATEGORIES, COMPARE_GROUP, FILTER_GROUP, QC_GROUP, SINK, category, load_steps,
+    CATEGORIES, COMPARE_GROUP, FILTER_GROUP, QC_GROUP, category, load_steps,
 )
 
 log = logging.getLogger(__name__)
@@ -103,9 +103,8 @@ INVARIANTS = [
 
 def _listed(function) -> list[inspect.Parameter]:
     """The parameters a pipeline document can set: not the leading dataset or
-    items argument, and not the runner's sink."""
-    parameters = list(inspect.signature(function).parameters.values())[1:]
-    return [p for p in parameters if p.name != SINK]
+    items argument."""
+    return list(inspect.signature(function).parameters.values())[1:]
 
 
 def _signature(function) -> str:

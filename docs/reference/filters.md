@@ -403,7 +403,7 @@ save_intermediate_and_apply_diff(name: str, diff: pydantic.networks.AnyUrl = Non
 | parameter | default | |
 |---|---|---|
 | `name` | `required` | A name for the intermediate state saved here. It appears in the plot editor under Dataset, and is the state this point's manual edits are a difference from. |
-| `diff` | `None` | An in-use edit saved from a plot of this save point. Filled in by the plot editor; replayed after the save point is written, so re-running keeps it. Leave empty for a pure save point. |
+| `diff` | `None` | An in-use edit saved from a plot of this save point. Filled in by the plot editor; replayed over a copy of the snapshot, so re-running keeps it. Leave empty for a pure save point. |
 
 ### `set_inuse_gates`
 

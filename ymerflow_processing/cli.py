@@ -98,8 +98,8 @@ def _write_report(report: RunReport, path: Path) -> None:
     path.write_text(json.dumps(report.to_dict(), indent=2, default=str))
 
 
-def _save_point_sink(directory: Path, identity: str):
-    """A sink that writes each save point beside the final output as it is reached.
+def _save_point_writer(directory: Path, identity: str):
+    """A ``write_output`` that writes each save point beside the final output.
 
     Parameters
     ----------
@@ -111,16 +111,18 @@ def _save_point_sink(directory: Path, identity: str):
     Returns
     -------
     callable
-        ``sink(name, dataset)``, writing ``<identity>.<name>.xyz`` with its
-        ``.gex`` and ``.msgpack`` companions.
+        ``write_output(name, dataset) -> path``, writing ``<identity>.<name>.xyz``
+        with its ``.gex`` and ``.msgpack`` companions and returning the ``.xyz``
+        path. The runner calls it per save point as the step returns.
     """
-    def sink(name, dataset):
+    def write_output(name, dataset):
         directory.mkdir(parents=True, exist_ok=True)
         stem = directory / f"{identity}.{name}"
         dataset.survey.dump(xyzfile=f"{stem}.xyz", gexfile=f"{stem}.gex",
                             msgpackfile=f"{stem}.msgpack")
         click.echo(f"  wrote save point {stem.name}.xyz")
-    return sink
+        return f"{stem}.xyz"
+    return write_output
 
 
 def _summarize(report: RunReport, dataset) -> None:
@@ -202,16 +204,18 @@ def run(pipeline, xyz, gex, alc, crs, scalefactor, out, label, group):
                f"{len(pipeline.steps)} step(s) [{group}]")
     directory = Path(out)
     # Save points stream out mid-run, beside where the final output will land.
-    sink = ({"sink": _save_point_sink(directory, identity)}
-            if RUNNERS[group] is ProcessingRunner else {})
+    writer = ({"write_output": _save_point_writer(directory, identity)}
+              if RUNNERS[group] is ProcessingRunner else {})
     try:
-        dataset, walked = RUNNERS[group](pipeline, steps, **sink).run(dataset)
+        dataset, walked = RUNNERS[group](pipeline, steps, **writer).run(dataset)
     except Exception as exc:                      # noqa: BLE001 — reported, not swallowed
         log.exception("step raised")
         return _fail(f"a step raised: {exc}", EXIT_STEP_RAISED)
     report.steps = walked.steps
     # The runner's cross-check rollup, which the exit code below reads.
     report.rollup = walked.rollup
+    # The save-point paths the runner recorded as each step returned.
+    report.outputs = walked.outputs
 
     directory.mkdir(parents=True, exist_ok=True)
     dataset.survey.dump(xyzfile=str(directory / f"{identity}.xyz"))

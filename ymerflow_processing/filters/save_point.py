@@ -27,15 +27,17 @@ silently undo it.
 
 The library writes no files
 ---------------------------
-Materializing intermediate state is the runner's job: the platform writes a
-dataset per save point beside the pipeline's usual output, and the command line
-writes ``<label>.<name>.xyz`` beside its final output. The runner hands the step
-a ``sink(name, dataset)`` and the step calls it. With no sink — a library caller
-with no runner — the snapshot is skipped, the report says so, and the edit
-still replays.
+Materializing intermediate state is the runner's job. The step stays pure: it
+*returns* the snapshot as an ``outputs`` entry, and the runner persists it
+through the driver's ``write_output`` — the platform writes a dataset per save
+point beside the pipeline's usual output, and the command line writes
+``<label>.<name>.xyz`` beside its final output. A library caller with no runner
+(or a runner given no ``write_output``) loses only the file; the edit still
+replays.
 
-The sink writes as soon as it is called. A full-rate snapshot of a large survey
-is gigabytes, so nothing is held until the end of the run.
+The runner persists each snapshot as its step returns, then drops the reference.
+A full-rate snapshot of a large survey is gigabytes, so nothing is held until
+the end of the run.
 
 The save point's name is checked before any data is read (unique within the
 pipeline, and not ``output`` or ``processed_data``, which name the final
@@ -48,7 +50,7 @@ import typing
 import pydantic
 
 from ..dataset import Dataset
-from ..pipeline import Injected, RunnerSupplied, StepReport
+from ..pipeline import Injected, SavePointName, StepReport, StepReturn
 from .cull_manual_edits import apply_manual_edits
 
 log = logging.getLogger(__name__)
@@ -73,61 +75,54 @@ ManualEditUrl = typing.Annotated[
 # inspect.signature, which swaggerspect and the reference read, does not.
 def save_intermediate_and_apply_diff(
     dataset: Injected[Dataset],
-    name: typing.Annotated[str, {"json_schema": {"title": "Save point name"}}],
+    name: SavePointName,
     diff: typing.Annotated[ManualEditUrl,
                            {"json_schema": {"title": "Manual edit"}}] = None,
-    sink: RunnerSupplied = None,
 ):
     """Save the state reached here under a name, then replay its manual edit.
 
     Parameters
     ----------
     dataset : Dataset
-        The data as the steps above left it. Handed to ``sink`` unchanged; its
-        in-use masks are then edited if ``diff`` is given.
+        The data as the steps above left it. Returned as the save point's
+        snapshot unchanged; a copy of it is then edited if ``diff`` is given.
     name : str
         A name for the intermediate state saved here. It appears in the plot
         editor under Dataset, and is the state this point's manual edits are a
         difference from.
     diff : ManualEditUrl, optional
         An in-use edit saved from a plot of this save point. Filled in by the
-        plot editor; replayed after the save point is written, so re-running
-        keeps it. Leave empty for a pure save point.
-    sink : callable or None
-        Supplied by the runner, never by the pipeline document: called as
-        ``sink(name, dataset)`` to write the save point. ``None`` skips it.
+        plot editor; replayed over a copy of the snapshot, so re-running keeps
+        it. Leave empty for a pure save point.
 
     Returns
     -------
-    tuple
-        ``(dataset, StepReport)``. The report's ``distributions`` carry
-        ``save_point`` (the name) and ``snapshot`` (``"emitted"`` or
-        ``"skipped"``), and, with a diff, the replay's sounding and per-channel
-        gate counts from ``apply_manual_edits``.
+    StepReturn
+        ``dataset_out`` is the edited dataset the next step receives;
+        ``outputs`` carries ``{name: snapshot}``, the pre-edit state the runner
+        persists as the save point. The report's ``distributions`` carry
+        ``save_point`` (the name), and, with a diff, the replay's sounding and
+        per-channel gate counts from ``apply_manual_edits``.
     """
-    emitted = sink is not None
-    if emitted:
-        sink(name, dataset)
-
+    snapshot = dataset                    # the state the steps above produced
     if diff is None:
         report = StepReport(step=STEP)
         frame = dataset.flightlines
         report.soundings_total = 0 if frame is None else len(frame)
         report.soundings_affected = 0
+        edited = dataset
     else:
         # apply_manual_edits opens a path or an already-loaded XYZ; a URL the
         # form validated arrives as an AnyUrl, which is a path once it is a str.
         if isinstance(diff, pydantic.AnyUrl):
             diff = str(diff)
-        dataset, report = apply_manual_edits(dataset, diff, checkpoint=name)
+        # The edit mutates the mask in place, so it is replayed on a copy: the
+        # copy is what the rest of the run uses, while the snapshot returned as
+        # the save point keeps the pre-edit state the editor draws the edit over.
+        edited, report = apply_manual_edits(dataset.copy(), diff, checkpoint=name)
         report.step = STEP
 
     report.distributions["save_point"] = name
-    report.distributions["snapshot"] = "emitted" if emitted else "skipped"
-    if not emitted:
-        report.notes.append(
-            f"No sink was supplied, so save point {name!r} was not written. "
-            f"Only a runner writes save points; the edit, if any, still replays.")
-    log.info("%s: save point %r %s", STEP, name,
-             "emitted" if emitted else "skipped (no sink)")
-    return dataset, report
+    log.info("%s: save point %r%s", STEP, name,
+             " (edit replayed)" if diff is not None else "")
+    return StepReturn(edited, report, outputs={name: snapshot})

@@ -137,31 +137,38 @@ def category(function) -> str | None:
     return getattr(module, "CATEGORY", None)
 
 
-#: The argument a runner gives a step that writes save points: a callable
-#: ``sink(name, dataset)`` that writes ``dataset`` out under ``name`` as soon as
-#: it is called. Supplied by the runner, never by the document, so it is not a
-#: pipeline parameter and the generated reference and forms leave it out.
-SINK = "sink"
-
-#: A parameter the runner supplies and the document must not: annotating one with
-#: this keeps it out of the generated form (swaggerspect drops any field whose
-#: schema carries ``hide``) while leaving it a real parameter the runner still
-#: fills in. ``sink`` is the one such parameter today; see :data:`SINK`.
-RunnerSupplied = typing.Annotated[typing.Callable, {"json_schema": {"hide": True}}]
-
 #: The first positional of every registered step — the data object the process
 #: injects, never a form field. Annotating it ``Injected[Dataset]`` keeps it out
-#: of the generated form the same way :data:`RunnerSupplied` does, so the form
-#: falls out of the declaration rather than a name-match pop in the schema build.
+#: of the generated form (swaggerspect drops any field whose schema carries
+#: ``hide``), so the form falls out of the declaration rather than a name-match
+#: pop in the schema build.
 _Injected = typing.TypeVar("_Injected")
 Injected = typing.Annotated[_Injected, {"json_schema": {"hide": True}}]
+
+#: Marks the parameter under which a step names its save point. A step carrying
+#: one declares itself a save point: the runner persists whatever it returns in
+#: :attr:`StepReturn.outputs`, and the document's value for the parameter is
+#: validated unique and not one of :data:`RESERVED_SAVE_POINT_NAMES`.
+#:
+#: This replaces the old ``takes_sink`` signature probe now that a save point
+#: *returns* its snapshot rather than being handed a ``sink`` callback. The
+#: marker is a plain metadata dict, which swaggerspect ignores (it reads only
+#: ``json_schema`` and ``swaggerspect_*`` keys), so the field still renders from
+#: its ``json_schema`` title.
+_SAVE_POINT_MARK = {"ymerflow_save_point": True}
+SavePointName = typing.Annotated[
+    str, {"json_schema": {"title": "Save point name"}}, _SAVE_POINT_MARK]
 
 #: Names a save point cannot take, because they name the pipeline's final output.
 RESERVED_SAVE_POINT_NAMES = ("output", "processed_data")
 
 
-def takes_sink(function) -> bool:
-    """Whether a step accepts the runner's :data:`SINK`.
+def save_point_name_param(function) -> str | None:
+    """The parameter under which a step names its save point, or ``None``.
+
+    A save point is a step with a parameter annotated :data:`SavePointName`; the
+    runner writes whatever that step returns in ``outputs`` and the name is
+    validated before the run.
 
     Parameters
     ----------
@@ -170,10 +177,14 @@ def takes_sink(function) -> bool:
 
     Returns
     -------
-    bool
-        ``True`` if its signature has a ``sink`` parameter.
+    str | None
+        The parameter's name, or ``None`` if the step is not a save point.
     """
-    return SINK in inspect.signature(function).parameters
+    for name, parameter in inspect.signature(function).parameters.items():
+        for meta in getattr(parameter.annotation, "__metadata__", ()):
+            if isinstance(meta, dict) and meta.get("ymerflow_save_point"):
+                return name
+    return None
 
 
 def load_steps(group: str) -> dict[str, Callable]:
@@ -194,6 +205,50 @@ def load_steps(group: str) -> dict[str, Callable]:
         Step name to the function registered under it.
     """
     return {ep.name: ep.load() for ep in importlib.metadata.entry_points(group=group)}
+
+
+# ── What a step returns ──────────────────────────────────────────────────────
+
+class StepReturn:
+    """What a step hands back, with every return shape coerced by the constructor.
+
+    A step's result has up to three parts, each independently optional:
+
+    ``dataset_out``
+        The dataset the next step receives. ``None`` for an N→1 step (a
+        comparison) that produces no dataset.
+    ``report``
+        This step's :class:`StepReport`.
+    ``outputs``
+        ``{name: Dataset}`` — side datasets the runner persists, each written
+        through the driver's ``write_output`` as the step returns. A save point
+        surfaces its snapshot here rather than writing it itself.
+
+    One coercing constructor normalises every shape, so the runner wraps any
+    return with no branching:
+
+    - ``StepReturn(dataset_out, report, outputs={name: dataset})`` — a new step.
+    - ``StepReturn((dataset_out, report))`` — a legacy 2-tuple, unpacked.
+    - ``StepReturn(dataset_out)`` — a bare dataset.
+    - ``StepReturn(existing)`` — already a ``StepReturn``, returned unchanged.
+    """
+
+    def __new__(cls, value, report=None, outputs=None):
+        # Already a StepReturn → hand it straight back, unchanged.
+        if isinstance(value, StepReturn):
+            return value
+        return super().__new__(cls)
+
+    def __init__(self, value, report=None, outputs=None):
+        # The pass-through above: __init__ still runs on the returned object,
+        # with value being that same object. Don't re-initialise it.
+        if value is self:
+            return
+        if isinstance(value, tuple):      # legacy (dataset, report)
+            value, report = value
+        self.dataset_out = value          # what the next step receives (None if N→1)
+        self.report = report              # this step's report
+        self.outputs = outputs or {}      # {name: Dataset} side datasets to persist
 
 
 # ── What a step reports ──────────────────────────────────────────────────────
@@ -367,6 +422,12 @@ class RunReport:
     #: run whose checks wrote no verdicts. See ``core/qc/rollup.py``.
     rollup: dict = field(default_factory=dict)
 
+    #: ``{name: url}`` for each side dataset the run persisted — the save points,
+    #: written through the driver's ``write_output`` as each step returned.
+    #: Recorded here so a driver assembling the process outputs reads them off
+    #: the report rather than through a mutable dict threaded into the runner.
+    outputs: dict[str, str] = field(default_factory=dict)
+
     def to_dict(self) -> dict:
         """The run as plain data, every step included, ready for JSON.
 
@@ -383,6 +444,7 @@ class RunReport:
             "time_range": self.time_range,
             "pipeline": self.pipeline,
             "rollup": self.rollup,
+            "outputs": self.outputs,
             "steps": [s.to_dict() for s in self.steps],
         }
 
@@ -470,7 +532,7 @@ class Pipeline:
             Naming the first step that is not available.
         ValueError
             If a save point has no name, a reserved name, or a name another
-            save point already took; or if the document sets the runner's sink.
+            save point already took.
         """
         unknown = [name for name, _ in self.steps if name not in available]
         if unknown:
@@ -481,23 +543,20 @@ class Pipeline:
         self._validate_save_points(available)
 
     def _validate_save_points(self, available: dict[str, Callable]) -> None:
-        """Check the name of every step that writes to the sink.
+        """Check the name of every save point in the document.
 
-        Each save point becomes a dataset under its ``name``, so two with one
-        name would overwrite each other and a reserved name would overwrite the
-        final output.
+        A save point is a step with a :data:`SavePointName` parameter; each
+        becomes a dataset under that name, so two with one name would overwrite
+        each other and a reserved name would overwrite the final output.
         """
         taken = set()
         for step, params in self.steps:
-            if not takes_sink(available[step]):
+            param = save_point_name_param(available[step])
+            if param is None:
                 continue
-            if SINK in params:
-                raise ValueError(
-                    f"{step} was given a {SINK!r} parameter. The runner "
-                    f"supplies the sink; a pipeline document cannot.")
-            name = params.get("name")
+            name = params.get(param)
             if name is None:
-                raise ValueError(f"{step} needs a 'name' for its save point.")
+                raise ValueError(f"{step} needs a {param!r} for its save point.")
             if name in RESERVED_SAVE_POINT_NAMES:
                 raise ValueError(
                     f"Save point name {name!r} is reserved: "
@@ -665,20 +724,20 @@ class ProcessingRunner(_Runner):
         group if unset.
     inventory : bool
         Take the implicit inventory before the first step.
-    sink : Callable | None
-        Where save points are written: called as ``sink(name, dataset)`` by
-        each step that accepts a ``sink`` argument, mid-run, as that step is
-        reached. It must not modify the dataset, which the rest of the run
-        goes on to use. ``None`` skips the save points; their edits still
-        replay.
+    write_output : Callable | None
+        The one persistence effect, supplied by the driver: called as
+        ``write_output(name, dataset) -> url`` for each side dataset a step
+        returns in :attr:`StepReturn.outputs` (the save points), as that step
+        returns. The URL is recorded on :attr:`RunReport.outputs`. ``None``
+        skips the save points; the steps' own edits still replay.
     """
 
     group = FILTER_GROUP
 
     def __init__(self, pipeline: Pipeline, steps: dict[str, Callable] | None = None,
-                 inventory: bool = True, sink: Callable | None = None):
+                 inventory: bool = True, write_output: Callable | None = None):
         super().__init__(pipeline, steps, inventory)
-        self.sink = sink
+        self.write_output = write_output
 
     def run(self, dataset):
         """Apply every step in order, recording each on the dataset.
@@ -698,14 +757,19 @@ class ProcessingRunner(_Runner):
         dataset = self._open(dataset, report)
         for index, (name, params) in enumerate(self.pipeline.steps, start=1):
             log.info("step %d/%d: %s", index, len(self.pipeline.steps), name)
-            step = self.steps[name]
-            # Only a step that asks for the sink gets one, so every other
-            # step's calling convention is unchanged; the report and history
-            # still record the document's parameters alone.
-            given = {**params, SINK: self.sink} if takes_sink(step) else params
-            dataset, step_report = step(dataset, **given)
-            step_report.params = params
-            report.steps.append(step_report)
+            # One coercion path: every return — bare dataset, (dataset, report),
+            # or a StepReturn — becomes a StepReturn here.
+            result = StepReturn(self.steps[name](dataset, **params))
+            if result.dataset_out is not None:    # None for an N→1 step
+                dataset = result.dataset_out
+            result.report.params = params
+            report.steps.append(result.report)
+            # Persist each side dataset as its step returns, then drop the
+            # reference — so a gigabyte snapshot is written and released here,
+            # never N held at once. A library caller supplies no write_output.
+            for out_name, out in result.outputs.items():
+                if self.write_output is not None:
+                    report.outputs[out_name] = self.write_output(out_name, out)
             dataset.record_step(name, params)
         return dataset, report
 
