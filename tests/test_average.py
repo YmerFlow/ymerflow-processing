@@ -549,3 +549,125 @@ def test_a_width_mapping_must_name_every_moment():
 def test_a_width_below_one_is_refused_for_the_moment_it_names():
     with pytest.raises(ValueError, match="width_first .* got 0 for ch2"):
         average_along_line(delivery(), width_first={"LM": 3, "HM": 0})
+
+
+# ── A systematic error is not averaged down ──────────────────────────────────
+
+SYSTEMATIC = 0.03
+EVERY_METHOD = [HANN, GAUSSIAN, BOXCAR, ROBUST_STACK]
+
+
+def stacked(method, **kw):
+    return average_along_line(noisy_delivery(), width_first=3, width_last=7,
+                              method=method, min_valid_fraction=0.5, **kw)
+
+
+@pytest.mark.parametrize("method", EVERY_METHOD)
+def test_no_systematic_fraction_is_the_step_as_it_was(method):
+    """Absent, zero, or zero for every moment by name: the same arrays, bit for
+    bit, so a document written before the parameter existed reproduces."""
+    absent, _ = stacked(method)
+    zero, report = stacked(method, systematic_fraction=0.0)
+    named, _ = stacked(method, systematic_fraction={"LM": 0.0, "HM": 0.0})
+
+    for other in (zero, named):
+        for which in (0, 1):
+            np.testing.assert_array_equal(data(other, which), data(absent, which))
+            np.testing.assert_array_equal(std(other, which), std(absent, which))
+            np.testing.assert_array_equal(mask(other, which), mask(absent, which))
+    assert report.distributions["systematic_fraction"] == 0.0
+
+
+@pytest.mark.parametrize("method", EVERY_METHOD)
+def test_the_systematic_part_joins_the_stack_s_error_in_quadrature(method):
+    """The values, the mask and the stack's own error are what they were; the
+    fraction sits on top, after whatever the neighbours reduced."""
+    plain, _ = stacked(method)
+    with_term, _ = stacked(method, systematic_fraction=SYSTEMATIC)
+
+    np.testing.assert_array_equal(data(with_term), data(plain))
+    np.testing.assert_array_equal(mask(with_term), mask(plain))
+    np.testing.assert_allclose(std(with_term), np.hypot(std(plain), SYSTEMATIC),
+                               rtol=1e-12)
+    assert np.nanmin(std(with_term)) >= SYSTEMATIC
+
+
+def identical_soundings(random=0.01, n=200):
+    """Long lines of identical soundings at ``random`` relative error, so the
+    stack's error is the stated one divided by the neighbours and nothing else."""
+    dataset = make_dataset(n=n, n_lines=2, n_gates=GATES)
+    for channel in dataset.channels:
+        dataset.layer_data[channel.data_key].iloc[:, :] = 1e-9
+        dataset.layer_data[channel.std_key].iloc[:, :] = random
+    return dataset
+
+
+@pytest.mark.parametrize("width", [1, 11, 21, 41, 71])
+def test_the_systematic_part_is_not_divided_whatever_the_window(width):
+    """Fully independent neighbours: the random 1% falls as 1/√n and the
+    systematic 3% stays whole, at a width of one as at seventy-one."""
+    dataset, _ = average_along_line(identical_soundings(), width_first=width,
+                                    method=ROBUST_STACK, alpha=0.0,
+                                    independent_fraction=1.0,
+                                    systematic_fraction=SYSTEMATIC)
+    inside = std(dataset)[50, 0]      # a full window, mid-line
+
+    assert inside == pytest.approx(np.sqrt(0.01 ** 2 / width + SYSTEMATIC ** 2))
+
+
+@pytest.mark.parametrize("width", [11, 21, 41, 71])
+def test_a_proportional_error_assigned_before_the_stack_is_divided_with_the_rest(width):
+    """The case the parameter is for. 3% put in ahead of the stack comes out
+    smaller the wider the window; given to the stack it comes out as 3%."""
+    kw = dict(width_first=width, method=ROBUST_STACK, alpha=0.0,
+              independent_fraction=0.1)
+    before, _ = average_along_line(identical_soundings(random=SYSTEMATIC), **kw)
+    within, _ = average_along_line(identical_soundings(random=0.0),
+                                   systematic_fraction=SYSTEMATIC, **kw)
+
+    assert std(before)[50, 0] == pytest.approx(SYSTEMATIC / np.sqrt(0.1 * width))
+    assert std(within)[50, 0] == pytest.approx(SYSTEMATIC)
+
+
+def test_a_width_of_one_keeps_the_value_and_gains_the_systematic_part():
+    """A ramp that starts at one sounding must not leave its early gates
+    without the term the later ones carry."""
+    before = noisy_delivery()
+    after, _ = average_along_line(noisy_delivery(), width_first=1,
+                                  systematic_fraction=SYSTEMATIC)
+
+    np.testing.assert_allclose(data(after), data(before), rtol=1e-12)
+    np.testing.assert_allclose(std(after), np.hypot(std(before), SYSTEMATIC), rtol=1e-12)
+
+
+@pytest.mark.parametrize("method", EVERY_METHOD)
+def test_each_moment_has_its_own_systematic_fraction(method):
+    plain, _ = stacked(method)
+    everywhere, _ = stacked(method, systematic_fraction=SYSTEMATIC)
+    split, report = stacked(method, systematic_fraction={"LM": 0.0, "HM": SYSTEMATIC})
+
+    np.testing.assert_array_equal(std(split, 0), std(plain, 0))
+    np.testing.assert_array_equal(std(split, 1), std(everywhere, 1))
+    per_channel = report.distributions["per_channel"]
+    assert per_channel["ch1 (LM/z)"]["settings"]["systematic_fraction"] == 0.0
+    assert per_channel["ch2 (HM/z)"]["settings"]["systematic_fraction"] == SYSTEMATIC
+    assert report.distributions["systematic_fraction"] == {"LM": 0.0, "HM": SYSTEMATIC}
+
+
+def test_a_systematic_fraction_is_checked_like_the_other_settings():
+    with pytest.raises(ValueError, match="systematic_fraction .* cannot be negative"):
+        average_along_line(delivery(), width_first=3, systematic_fraction=-0.01)
+    with pytest.raises(ValueError, match="systematic_fraction names some channels but not"):
+        average_along_line(delivery(), width_first=3, systematic_fraction={"HM": 0.03})
+    with pytest.raises(KeyError, match="No channel 'XM'"):
+        average_along_line(delivery(), width_first=3,
+                           systematic_fraction={"LM": 0.03, "XM": 0.03})
+
+
+def test_a_channel_with_no_uncertainty_says_the_fraction_had_nothing_to_join():
+    dataset = delivery()
+    del dataset.layer_data[dataset.channels[0].std_key]
+    _, report = average_along_line(dataset, width_first=5, min_valid_fraction=0.1,
+                                   systematic_fraction=SYSTEMATIC)
+
+    assert any("ch1 (LM/z) has no uncertainty array" in note for note in report.notes)
