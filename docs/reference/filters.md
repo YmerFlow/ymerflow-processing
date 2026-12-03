@@ -246,7 +246,7 @@ cull_below_noise_floor(margin: float = 1.0, start_gate: int = 0, spread_earlier:
 Mark, and optionally cull, gates the survey's basis cannot reproduce.
 
 ```python
-cull_by_coupling(action: str = 'flag', max_reconstruction_error: dict[str, float] = {}, max_reconstruction_error_default: float | None = 2.5, min_confidence: dict[str, float] = {}, min_confidence_default: float | None = 0.99, cull_below_confidence: dict[str, float] = {}, cull_below_confidence_default: float | None = None, window: dict[str, float] = {}, window_default: float | None = 15.0, max_uncertainty: dict[str, float] = {}, max_uncertainty_default: float | None = 0.2, n_components: dict[str, int] = {}, n_components_default: int | None = 8, confidence_column: str = 'qs_coupling', start_gate: dict[str, int] = {}, start_gate_default: int = 0, spread_earlier: dict[str, int] = {}, spread_earlier_default: int = 1, disable_tail: dict[str, bool] = {}, disable_tail_default: bool = True)
+cull_by_coupling(action: str = 'flag', max_reconstruction_error: dict[str, float] = {}, max_reconstruction_error_default: float | None = 2.5, relative_floor: dict[str, float] = {}, relative_floor_default: float | None = 0.0, min_confidence: dict[str, float] = {}, min_confidence_default: float | None = 0.99, cull_below_confidence: dict[str, float] = {}, cull_below_confidence_default: float | None = None, window: dict[str, float] = {}, window_default: float | None = 15.0, max_uncertainty: dict[str, float] = {}, max_uncertainty_default: float | None = 0.2, n_components: dict[str, int] = {}, n_components_default: int | None = 8, confidence_column: str = 'qs_coupling', start_gate: dict[str, int] = {}, start_gate_default: int = 0, spread_earlier: dict[str, int] = {}, spread_earlier_default: int = 1, disable_tail: dict[str, bool] = {}, disable_tail_default: bool = True)
 ```
 
 | parameter | default | |
@@ -254,6 +254,8 @@ cull_by_coupling(action: str = 'flag', max_reconstruction_error: dict[str, float
 | `action` | `'flag'` | ``flag`` writes the coupling table and confidence only; ``cull`` also applies the table to the mask. |
 | `max_reconstruction_error` | `{}` | Per-channel overrides: a gate reconstructs when its error is below this many standard deviations of its assigned uncertainty. Asif et al.'s ``α``. Lower is stricter. |
 | `max_reconstruction_error_default` | `2.5` | The value for every channel not named in ``max_reconstruction_error``. 2.5 by default. |
+| `relative_floor` | `{}` | Per-channel overrides: a proportional error the test allows the basis, as a fraction of the value. The standard deviation ``max_reconstruction_error`` counts in is the assigned uncertainty and this in quadrature, ``sqrt(assigned² + (relative_floor × value)²)``. For this test only: the dataset's uncertainties are not changed, and ``max_uncertainty`` still reads the assigned one. Needed where the assigned uncertainty is stack scatter alone, a fraction of a percent on early gates, which no basis reproduces a transient to. |
+| `relative_floor_default` | `0.0` | The value for every channel not named in ``relative_floor``. 0, which counts in the assigned uncertainty as it is, by default; the defaults were calibrated against a modeled uncertainty, a noise floor and a proportional error of a few percent. |
 | `min_confidence` | `{}` | Per-channel overrides: a sounding whose smoothed confidence, the fraction of its gates that reconstruct, exceeds this keeps every gate. Asif et al.'s ``β_max``. Higher is stricter. A fraction, 0..1. |
 | `min_confidence_default` | `0.99` | The value for every channel not named in ``min_confidence``. 0.99 by default, calibrated on a hand-edited VTEM survey (Asif et al.'s airborne value was 0.86, their ground value 0.99). |
 | `cull_below_confidence` | `{}` | Per-channel overrides: below this smoothed confidence every gate of the sounding is culled; between it and ``min_confidence`` only gates within one standard deviation survive. A fraction, at most ``min_confidence``. |
@@ -425,7 +427,7 @@ set_inuse_gates(enable_gates: str = None, disable_gates: str = None)
 Average each sounding with its along-line neighbours.
 
 ```python
-average_along_line(width_first: dict[str, int] = {}, width_first_default: int | None = None, width_last: dict[str, int] = {}, width_last_default: int | None = None, method: str = 'hann', min_valid_fraction: dict[str, float] = {}, min_valid_fraction_default: float | None = 0.5, decimate_to: float | None = None, line_column: str | None = None, stash: bool = True, alpha: dict[str, float] = {}, alpha_default: float | None = 0.1, max_weight_factor: dict[str, float] = {}, max_weight_factor_default: float | None = 10.0, independent_fraction: dict[str, float] = {}, independent_fraction_default: float | None = 0.0)
+average_along_line(width_first: dict[str, int] = {}, width_first_default: int | None = None, width_last: dict[str, int] = {}, width_last_default: int | None = None, method: str = 'hann', min_valid_fraction: dict[str, float] = {}, min_valid_fraction_default: float | None = 0.5, decimate_to: float | None = None, line_column: str | None = None, stash: bool = True, alpha: dict[str, float] = {}, alpha_default: float | None = 0.1, max_weight_factor: dict[str, float] = {}, max_weight_factor_default: float | None = 10.0, independent_fraction: dict[str, float] = {}, independent_fraction_default: float | None = 0.0, systematic_fraction: dict[str, float] = {}, systematic_fraction_default: float | None = 0.0)
 ```
 
 | parameter | default | |
@@ -446,6 +448,8 @@ average_along_line(width_first: dict[str, int] = {}, width_first_default: int | 
 | `max_weight_factor_default` | `10.0` | The value for every channel not named in ``max_weight_factor``. 10.0 by default. |
 | `independent_fraction` | `{}` | ``robust_stack`` only, per-channel overrides, 0 to 1: how independent neighbouring soundings are. The error variance is divided by ``max(1, fraction × n)``. 0 keeps the window's total spread as the error; 1 is the standard error of the mean for fully independent soundings. |
 | `independent_fraction_default` | `0.0` | The value for every channel not named in ``independent_fraction``. 0.0 by default. |
+| `systematic_fraction` | `{}` | Every method, per-channel overrides: the part of the error that averaging does not reduce, as a fraction of the averaged value. Combined in quadrature with the stack's error after its reduction by the neighbours, ``σ² = σ_stack² + (systematic_fraction × |mean|)²``, at every width. A proportional error assigned before this step is divided with the rest, so the part meant to survive averaging belongs here. |
+| `systematic_fraction_default` | `0.0` | The value for every channel not named in ``systematic_fraction``. 0.0, which leaves the stack's error as it is, by default. |
 
 ## housekeeping
 
@@ -459,7 +463,7 @@ copy_array(source: str, destination: str)
 
 | parameter | default | |
 |---|---|---|
-| `source` | `required` | The array to copy. |
+| `source` | `required` | The array to copy, by its key as the dataset holds it. Reading an XYZ lowercases column names, so the file's ``STD_Ch01`` is ``std_ch01`` here. |
 | `destination` | `required` | The key to copy it under. |
 
 ### `copy_attribute`
@@ -503,7 +507,7 @@ remove_array(name: str)
 
 | parameter | default | |
 |---|---|---|
-| `name` | `required` | The array to remove. |
+| `name` | `required` | The array to remove, by its key as the dataset holds it. Reading an XYZ lowercases column names, so the file's ``STD_Ch01`` is ``std_ch01`` here. |
 
 ### `remove_attribute`
 
@@ -527,7 +531,7 @@ rename_array(source: str, destination: str)
 
 | parameter | default | |
 |---|---|---|
-| `source` | `required` | The array to rename. |
+| `source` | `required` | The array to rename, by its key as the dataset holds it. Reading an XYZ lowercases column names, so the file's ``STD_Ch01`` is ``std_ch01`` here. |
 | `destination` | `required` | Its new key. |
 
 ### `rename_attribute`

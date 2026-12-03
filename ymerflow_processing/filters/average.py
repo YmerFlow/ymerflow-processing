@@ -122,6 +122,27 @@ standard error of the mean.
 The robust stack's widths are always odd — the sounding plus the same number
 of neighbours each side — rounded with ``round_to_odd``.
 
+A systematic error is not averaged down
+---------------------------------------
+Every method reduces the uncertainty going in as if all of it were random: the
+tapered methods by the propagated variance of a weighted mean, the robust
+stack by ``independent_fraction``. Calibration, geometry and the forward
+model's own error are shared by every sounding in a window, and no number of
+neighbours reduces them. ``systematic_fraction`` is that part, as a fraction of
+the averaged value, combined in quadrature with the stack's error **after** the
+reduction:
+
+    σ² = σ_stack²  +  (systematic_fraction × |x̄|)²
+
+where for the robust stack
+``σ_stack² = (stated + scatter) / max(1, independent_fraction × n)``.
+A proportional error put into the uncertainties *before* this step is divided
+along with the rest, so 3% assigned ahead of a stack that divides its variance
+by four comes out at 1.5%. The part meant to survive averaging belongs here
+instead. It is added at every width, a width of one
+included, so a ramp that starts at one sounding does not leave its early gates
+without it. 0, the default, leaves the stack's error as it is.
+
 Widths ramp over the gates in use
 ---------------------------------
 For every method, the ramp from ``width_first`` to ``width_last`` runs from the
@@ -132,10 +153,10 @@ Settings may differ per moment
 ------------------------------
 A dual-moment system's moments have different gate counts and different noise,
 and the window that suits one is wrong for the other. ``width_first``,
-``width_last``, ``min_valid_fraction`` and the robust stack's ``alpha``,
-``max_weight_factor`` and ``independent_fraction`` therefore take a value per
-channel, by channel key or moment name (``{LM: 11, HM: 21}``), in the form
-``inflate_uncertainty`` uses for its ``fraction``. Each moment still ramps in
+``width_last``, ``min_valid_fraction``, ``systematic_fraction`` and the robust
+stack's ``alpha``, ``max_weight_factor`` and ``independent_fraction`` therefore
+take a value per channel, by channel key or moment name (``{LM: 11, HM: 21}``),
+in the form ``inflate_uncertainty`` uses for its ``fraction``. Each moment still ramps in
 log time over its own gates in use. A scalar is every channel's value, so a
 document written with one runs as before, and a mapping must name every channel
 the data has: there is no sense in which a moment left out of it is "not
@@ -414,6 +435,9 @@ def _check(key: str, own: dict) -> None:
     if not 0 <= own["independent_fraction"] <= 1:
         raise ValueError(f"independent_fraction must be in [0, 1]; got "
                          f"{own['independent_fraction']:g}.")
+    if not own["systematic_fraction"] >= 0:
+        raise ValueError(f"systematic_fraction is a fraction of the value and "
+                         f"cannot be negative; got {own['systematic_fraction']:g}.")
 
 
 def average_along_line(dataset: Injected[Dataset],
@@ -425,16 +449,17 @@ def average_along_line(dataset: Injected[Dataset],
                        line_column: str | None = None, stash: bool = True,
                        alpha: dict[str, float] = {}, alpha_default: float | None = 0.1,
                        max_weight_factor: dict[str, float] = {}, max_weight_factor_default: float | None = 10.0,
-                       independent_fraction: dict[str, float] = {}, independent_fraction_default: float | None = 0.0):
+                       independent_fraction: dict[str, float] = {}, independent_fraction_default: float | None = 0.0,
+                       systematic_fraction: dict[str, float] = {}, systematic_fraction_default: float | None = 0.0):
     """Average each sounding with its along-line neighbours.
 
-    The widths, ``min_valid_fraction`` and the robust stack's three settings are
-    per channel, since a dual-moment system's moments differ in gate count and
-    noise. Each is split in two: ``foo`` a mapping of per-channel overrides by
-    channel key or moment name (``{"LM": 11, "HM": 21}``), and ``foo_default``
-    the value every channel the mapping does not name takes. ``method``,
-    ``decimate_to``, ``line_column`` and ``stash`` describe the step and stay one
-    value.
+    The widths, ``min_valid_fraction``, ``systematic_fraction`` and the robust
+    stack's three settings are per channel, since a dual-moment system's moments
+    differ in gate count and noise. Each is split in two: ``foo`` a mapping of
+    per-channel overrides by channel key or moment name (``{"LM": 11, "HM":
+    21}``), and ``foo_default`` the value every channel the mapping does not name
+    takes. ``method``, ``decimate_to``, ``line_column`` and ``stash`` describe
+    the step and stay one value.
 
     Parameters
     ----------
@@ -491,6 +516,16 @@ def average_along_line(dataset: Injected[Dataset],
     independent_fraction_default : float | None
         The value for every channel not named in ``independent_fraction``. 0.0
         by default.
+    systematic_fraction : dict
+        Every method, per-channel overrides: the part of the error that
+        averaging does not reduce, as a fraction of the averaged value. Combined
+        in quadrature with the stack's error after its reduction by the
+        neighbours, ``σ² = σ_stack² + (systematic_fraction × |mean|)²``, at every
+        width. A proportional error assigned before this step is divided with the
+        rest, so the part meant to survive averaging belongs here.
+    systematic_fraction_default : float | None
+        The value for every channel not named in ``systematic_fraction``. 0.0,
+        which leaves the stack's error as it is, by default.
 
     Returns
     -------
@@ -520,11 +555,13 @@ def average_along_line(dataset: Injected[Dataset],
     alpha = dataset.with_default(alpha, alpha_default)
     max_weight_factor = dataset.with_default(max_weight_factor, max_weight_factor_default)
     independent_fraction = dataset.with_default(independent_fraction, independent_fraction_default)
+    systematic_fraction = dataset.with_default(systematic_fraction, systematic_fraction_default)
 
     settings = dataset.settings_per_channel(
         width_first=width_first, width_last=width_last,
         min_valid_fraction=min_valid_fraction, alpha=alpha,
-        max_weight_factor=max_weight_factor, independent_fraction=independent_fraction)
+        max_weight_factor=max_weight_factor, independent_fraction=independent_fraction,
+        systematic_fraction=systematic_fraction)
     for key, own in settings.items():
         _check(key, own)
 
@@ -656,6 +693,15 @@ def average_along_line(dataset: Injected[Dataset],
                 with np.errstate(divide="ignore", invalid="ignore"):
                     propagated[rows, gate] = np.sqrt(variance) / np.abs(mean)
 
+        # What no number of neighbours reduces, on top of what they did reduce.
+        # The error is relative already, so the fraction joins it in quadrature.
+        if own["systematic_fraction"]:
+            propagated = np.hypot(propagated, own["systematic_fraction"])
+            if not has_std:
+                report.notes.append(
+                    f"{channel} has no uncertainty array, so none was written and "
+                    f"systematic_fraction had nothing to add to.")
+
         index = dataset.layer_data[channel.data_key].index
         columns = dataset.layer_data[channel.data_key].columns
         dataset.layer_data[channel.data_key] = pd.DataFrame(
@@ -693,6 +739,7 @@ def average_along_line(dataset: Injected[Dataset],
         "method": method,
         # As given, scalar or mapping; each channel's outcome has what it got.
         "min_valid_fraction": min_valid_fraction,
+        "systematic_fraction": systematic_fraction,
         "robust_stack": ({"alpha": alpha, "max_weight_factor": max_weight_factor,
                           "independent_fraction": independent_fraction}
                          if method == ROBUST_STACK else None),
