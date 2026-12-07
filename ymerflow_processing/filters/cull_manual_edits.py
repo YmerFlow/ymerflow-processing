@@ -19,9 +19,15 @@ The format is not ours to design
 wired end to end on the platform. It is a ``libaarhusxyz`` msgpack XYZ carrying:
 
 ``flightlines.apply_idx``
-    The global sounding indices the edit touches — so the diff carries its own
-    addressing rather than depending on row order surviving whatever ran before
-    it. This is the part that makes replay safe.
+    The sounding indices the edit touches — positional in the state the diff was
+    built against — so the diff carries its own addressing rather than depending
+    on row order surviving whatever ran before it. This is the part that makes
+    replay safe. Whole-dataset run: positions into the whole survey. Fan-out
+    (subplan 09): the edit is a per-line **parts dataset**, each line's diff built
+    against that line's part, and this filter runs inside that line's fragment on
+    the same part — so ``apply_idx`` lines up by construction, and nothing here
+    changes. An absent line narrows to an empty input and the save point passes
+    it through untouched.
 ``layer_data["InUse_{channel}"]``
     One array per channel, with **NaN meaning "no override"**. Only non-NaN
     entries say anything.

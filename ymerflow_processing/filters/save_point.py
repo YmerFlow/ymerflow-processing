@@ -59,12 +59,25 @@ CATEGORY = "cull gates"
 
 STEP = "save_intermediate_and_apply_diff"
 
-#: A URL to an in-use edit saved by the plot editor. The editor offers a saved
-#: edit for any field carrying this media type, and matches it exactly, so the
-#: annotation is fixed rather than ours to vary.
+#: The distinct main mime type of an xyz-diff edit dataset (subplan 09, decision 5),
+#: separate from model/data. Hardcoded here because the library cannot import
+#: aem-processes; it is the same canonical string
+#: ``aem_processes.dataset_utils.XYZ_DIFF_MIME`` declares.
+XYZ_DIFF_MIME = "application/x-aarhusxyz-diff-msgpack"
+
+#: A reference to the in-use edit the plot editor saved, now a **dataset** rather than a
+#: single file: one diff part per edited flightline, so editing one line re-keys only that
+#: line's fragment downstream. Typed ``x-format: dataset`` requiring the xyz-diff mime, so
+#: the editor renders the parts-dataset edit flow and filters a selector to edit datasets,
+#: and the backend discovers it as a dataset-valued parameter it fans out over. It stays a
+#: ``pydantic.AnyUrl`` so the coordinator narrows it per fragment to that line's diff part
+#: (or to nothing — an empty part — for a line with no edit) and the runner downloads the
+#: narrowed part, exactly as it already fetches a URL-typed step input. See
+#: docs/plans/parallelization/09-manual-edits-as-parts.md.
 ManualEditUrl = typing.Annotated[
     pydantic.AnyUrl,
-    {"json_schema": {"x-url-media-type": "application/x-geophysics-xyz-model"}},
+    {"json_schema": {"x-format": "dataset",
+                     "x-target-mediatypes": [[XYZ_DIFF_MIME]]}},
 ]
 
 
@@ -91,9 +104,15 @@ def save_intermediate_and_apply_diff(
         editor under Dataset, and is the state this point's manual edits are a
         difference from.
     diff : ManualEditUrl, optional
-        An in-use edit saved from a plot of this save point. Filled in by the
-        plot editor; replayed over a copy of the snapshot, so re-running keeps
-        it. Leave empty for a pure save point.
+        The in-use edit saved from a plot of this save point — a dataset with one
+        diff part per edited flightline. The coordinator narrows it per fragment
+        to this line's diff part before the run; replayed over a copy of the
+        snapshot, so re-running keeps it. ``None`` here means this fragment's line
+        has **no edit** (the part is empty / absent) — a no-op passthrough, the
+        same as a pure save point. Because the diff's ``apply_idx`` is positional
+        within the part it was built against and this fragment runs on that same
+        part, it lines up by construction (decision 1); the diff format, column
+        name and libaarhusxyz application function are unchanged.
 
     Returns
     -------
@@ -105,6 +124,9 @@ def save_intermediate_and_apply_diff(
         per-channel gate counts from ``apply_manual_edits``.
     """
     snapshot = dataset                    # the state the steps above produced
+    # diff is None when this fragment's line has no edit (its diff part is empty / was
+    # narrowed away) — the empty-part passthrough contract (reuse.md). Same as a pure
+    # save point: the snapshot goes out unchanged and nothing is replayed.
     if diff is None:
         report = StepReport(step=STEP)
         frame = dataset.flightlines

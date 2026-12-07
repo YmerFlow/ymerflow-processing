@@ -127,15 +127,18 @@ def test_the_report_survives_serialization():
     assert restored["distributions"]["save_point"] == "full-rate"
 
 
-def test_the_diff_field_carries_the_media_type_the_editor_matches():
-    """The plot editor offers a saved edit for a field carrying exactly this
-    annotation, so it is fixed rather than ours to vary."""
+def test_the_diff_field_is_a_dataset_requiring_the_xyz_diff_mime():
+    """The diff is now a dataset reference (one diff part per edited line), typed
+    ``x-format: dataset`` requiring the distinct xyz-diff mime (subplan 09, decision 5).
+    It stays a ``pydantic.AnyUrl`` so the coordinator narrows it per fragment and the
+    runner downloads the narrowed part."""
     # The signature, not typing.get_type_hints, which fails on 3.10 here; see
     # the comment above the step.
     annotated = inspect.signature(save_intermediate_and_apply_diff).parameters["diff"].annotation
 
     assert typing.get_args(annotated)[0] is pydantic.AnyUrl
-    assert ({"json_schema": {"x-url-media-type": "application/x-geophysics-xyz-model"}}
+    assert ({"json_schema": {"x-format": "dataset",
+                             "x-target-mediatypes": [["application/x-aarhusxyz-diff-msgpack"]]}}
             in annotated.__metadata__)
 
 
